@@ -27,21 +27,7 @@ footer .selection .eyebrow{display:none}footer .selection h2{font-size:14px;line
 #unit-intel .ui-group{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;min-height:30px;padding:1px 5px 1px 1px;background:#24382f;color:#e9dcb5;border:1px solid #6f7b59;border-radius:5px;font-size:10px;cursor:pointer}#unit-intel .ui-group img{width:24px;height:24px;object-fit:contain}#unit-intel .ui-group small{color:#aab89f;font-size:9px}#unit-intel .ui-group.active{border-color:#e2c47c;background:#344b3d}#unit-intel .ui-all{padding:1px 8px}
 #unit-intel .ui-hint{color:#9eab95;font-size:9px;margin-top:2px}
 #unit-intel.enemy .ui-k.bad{color:#ffd27a}
-/* Desktop / iPad with the command sheet open: widen the selection column so the panel fits inside it; commands keep
-   horizontal scrolling. */
-@media(min-width:761px) and (min-height:601px){body.unit-intel-on:not(.commands-collapsed) footer{grid-template-columns:minmax(300px,340px) minmax(0,1fr) 158px!important}
- body.unit-intel-on:not(.commands-collapsed) footer .selection{padding-bottom:calc(var(--ui-h,44px) + 4px)!important}body.unit-intel-on:not(.commands-collapsed) footer #selected-info{display:none!important}body.unit-intel-on:not(.commands-collapsed) footer .selection h2{margin:0!important}body.unit-intel-on:not(.commands-collapsed) footer .selection .portrait{align-self:flex-start!important;height:min(66px,calc(100% - 2px))!important}
- body:not(.commands-collapsed) #unit-intel{position:absolute;left:0;right:0;bottom:0}}
-/* Phones (portrait and landscape) and any collapsed command sheet: a band docked on top of the footer (above the sheet
-   tab). The minimap, map tools and touch toolbar move up by the band height (--ui-h, measured by unit-intel.js). */
-@media(max-width:760px) and (orientation:portrait),(orientation:landscape) and (max-height:600px){
- #unit-intel{position:fixed;z-index:6;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + var(--hud-bottom) + 18px);padding:4px 7px;font-size:10px;background:#1b282cf2;border:1px solid #a48b5488;border-radius:7px;box-shadow:0 -3px 12px #0005}
- #unit-intel .ui-chip-name{display:none}#unit-intel .ui-chip{padding-right:4px}#unit-intel .ui-more{min-height:24px;min-width:34px}
- body.unit-intel-on .map-wrap,body.unit-intel-on #world-rail,body.unit-intel-on #touch-toolbar{bottom:calc(var(--hud-bottom) + var(--ui-h,40px) + 26px)!important}}
-@media(min-width:761px) and (min-height:601px){
- .commands-collapsed #unit-intel{position:fixed;z-index:6;left:max(8px,env(safe-area-inset-left));width:min(600px,calc(100vw - 16px));bottom:calc(env(safe-area-inset-bottom) + var(--hud-bottom) + 18px);padding:5px 8px;font-size:11px;background:#1b282cf2;border:1px solid #a48b5488;border-radius:7px;box-shadow:0 -3px 12px #0005}
- body.unit-intel-on.commands-collapsed .map-wrap,body.unit-intel-on.commands-collapsed #world-rail,body.unit-intel-on.commands-collapsed #touch-toolbar{bottom:calc(var(--hud-bottom) + var(--ui-h,40px) + 26px)!important}}
-@media(orientation:landscape) and (max-height:600px){#unit-intel{right:auto;width:min(560px,calc(100vw - 190px))}#unit-intel .ui-counter{flex-wrap:nowrap;overflow:hidden}}
+/* Responsive selection layout is owned by screen-fit.css, loaded after economy.css. */
 /* ⓘ dialog sections */
 #unit-record .ui-role{display:flex;flex-wrap:wrap;gap:4px 8px;margin:4px 0 6px;font-size:13px;font-weight:600}#unit-record .ui-role span{padding:1px 8px;border-radius:10px;background:#24382f;border:1px solid #6f7b59}#unit-record .ui-role .good{color:#a6d98f;border-color:#6f9e5c}#unit-record .ui-role .bad{color:#f2a88c;border-color:#b56a50}
 .unit-intel-record h4{margin:16px 0 8px;font-size:14px;color:#eee0b9}.unit-intel-record h4 small{font-weight:400;color:#9eab95;font-size:11px;margin-left:6px}
