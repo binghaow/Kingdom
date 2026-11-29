@@ -4,6 +4,14 @@ Status: owner-requested online UI test build. After being informed that visual a
 
 Latest validation: all four Worker replay checksum/frame tests passed. The browser smoke then failed waiting 30 seconds for Worker startup; a separate unmodified rerun timed out at `page.goto` before any game assertion. Full `check-all` did not pass, and full release-check did not run. These bootstrap failures are recorded, not relabelled PASS. For this owner-tested UI publish, rebuild and check the final artifact; the owner takes over the remaining browser/device acceptance.
 
+## Online test deployment
+
+Published successfully as **Sites version 75**, 2026-11-29 14:15:41 UTC, to the unchanged public URL https://frontier-kingdom-bing-1105.cappedbow.chatgpt.site . UI candidate: `8b49d5cd6fac18f6803ec5cdde9b386bb1feed12`; Sites source mirror: `90ed018952684eebbf2abd9f933be8a4921938b9`. GitHub main was not merged or pushed; the candidate is backed up on `codex/hud-selection-readability`.
+
+The final Sites build, `check-artifact.cjs`, and generated core-bundle consistency checks passed. Packaging was retried in an ASCII temporary directory after Windows tar rejected a Chinese staging path; source and build output were unchanged. Saved archive SHA-256: `0c06f6ff70d2b85ca6889e98432e3775a915fd31b1849f57eb8a2526aa8d04b0`.
+
+Post-deployment HTTP verification: all three changed UI files returned 200 and matched the deployed build byte-for-byte. `screen-fit.css` SHA-256 `66298e849e9d15e27e881eb7f1f0b1488447d7eacd7831aa767a5f1db96f86e6`; `campaign.css` `ea54b51cef73a044b1fe6c79df698d05a8373fb76fa46db625b33e7342696226`; `unit-intel.js` `b0cb91056171e5e0af3f904ce2a37e3f90d4388f7b52652d71b701959969aee9`. `/api/health` returned 200 with `ok:true`; `/consistency.html` returned 200. Remaining visual/device checks and the incomplete full gates below still apply.
+
 ## Player report
 
 The supplied iPad photograph shows a detached combat-stat strip above the footer, an underused middle area beside the selected name, and hard-to-read resources. This also affects the limited battlefield space on phones. The photograph alone does not establish who introduced the issue or whether all apparent blur comes from the page.
