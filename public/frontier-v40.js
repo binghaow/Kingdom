@@ -112,12 +112,21 @@ class FrontierV40 extends Base{
   this.grid=this.seaGrid=null;this._gateGrids=null;this._gridPrev=null;this._wallParts=wallCache[0];this._wallSignature=wallCache[1];this._wallCheckedAt=wallCache[2]}
 
  /* ---- 3. balloon ---- */
- balloons(team){const s=this.s;if(this._balloonAt!==s.time){this._balloonAt=s.time;const m=new Map();for(const u of s.units)if(u.kind==='scoutballoon'&&u.hp>0&&!u.embarkedOn){let list=m.get(u.team);if(!list)m.set(u.team,list=[]);list.push(u)}this._balloonMap=m}return this._balloonMap.get(team)||[]}
- spotted(e){const d=D[e.kind];if(!d||!SPOT_ROLES.includes(d.role)||e.team<0||e.embarkedOn)return false;if(e.__spotted)return true;for(const b of this.balloons(e.team))if(dist(b,e)<=this.sight(b))return true;return false}
- stat(e,key){let v=super.stat(e,key);if(key==='range'&&this.spotted(e))v*=1+BALLOON.spotRange;if(key==='damage'||key==='armor'||key==='speed'){if(this.inAura(e)){if(key==='damage')v*=1+HERO.damage;else if(key==='armor')v+=HERO.armor;else v*=1+HERO.speed}if(key==='damage'&&this.mourning(e.team))v*=1-HERO.mourn}return v}
+ balloons(team){const s=this.s;if(this._balloonAt!==s.time){this._balloonAt=s.time;const m=new Map(),us=s.units;let any=false;for(let i=0;i<us.length;i++){const u=us[i];if(u.kind==='scoutballoon'&&u.hp>0&&!u.embarkedOn){any=true;let list=m.get(u.team);if(!list)m.set(u.team,list=[]);list.push(u)}}this._balloonMap=m;this._balloonAny=any}return this._balloonAny?(this._balloonMap.get(team)||[]):[]}
+ spotted(e){const d=D[e.kind];if(!d||(d.role!=='cannon'&&d.role!=='bombship')||e.team<0||e.embarkedOn)return false;if(e.__spotted)return true;if(this._balloonAt===this.s.time&&!this._balloonAny)return false;const list=this.balloons(e.team);for(let i=0;i<list.length;i++){const b=list[i],r=this.sight(b),dx=b.x-e.x,dy=b.y-e.y;if(dx*dx+dy*dy<=r*r)return true}return false}
+ /* P5: flat fast-path for the 4 hot stat keys (speed, range, damage, armor) — mathematically identical to the 9-layer
+    super.stat() chain (engine -> empires -> dynasties -> worlds -> frontiers -> siege -> campaign -> economy -> v40),
+    collapsing ~9 virtual dispatches per call into one O(1) pass; hp and uncommon keys delegate to super.stat(). */
+ stat(e,key){const s=this.s,d=D[e.kind];if(!d||key==='hp'){return super.stat(e,key)}
+  const team=e.team,t=s.tech[team]||{},nid=s.nations?.[team],n=nid&&K.nations?.[nid]?nid:'britain',sea=d.domain==='sea',air=d.domain==='air',doc=t['doctrine_'+n]||0;
+  if(key==='speed'){let v=d.speed||0;if(sea)v*=1+(t.navigation||0)*.07;if(n==='japan'&&doc&&d.role==='infantry')v*=1.08;if(e.buff&&e.buff.until>s.time)v*=e.buff.speed||1;if(e.kind==='villager'&&e.cargo?.amount>0)v*=1+.12*(t.hauling||0);if(this.inAura(e))v*=1+HERO.speed;return v}
+  if(key==='range'){if(e.kind==='gunship'||e.kind==='bomber'||e.kind==='airwing')return 24;let v=d.range||0;if(sea&&n==='china')v*=.95;if(!sea&&!air&&d.range>90){v*=1+(t.ballistics||0)*.07;if(n==='britain'&&doc&&e.kind==='longbow')v*=1.12}if(this.spotted(e))v*=1+BALLOON.spotRange;return v}
+  if(key==='damage'){let v=(d.damage||0)*(1+(t.weapons||0)*.2+(e.rank||0)*.12);if(n==='japan'&&d.role==='infantry')v*=1.08;if(doc&&(n==='china'&&e.kind==='repeater'||(n==='prussia'||n==='usa')&&d.role==='musketeer'))v*=n==='china'?1.12:1.1;if(t.shells&&d.role==='cannon')v*=1.15;if(e.buff&&e.buff.until>s.time)v*=e.buff.damage||1;if(team>0)v*=this.profile(team).damage;if(d.hero&&s.loot?.[team]?.chosen==='pearl')v*=1.06;if(t.smokeless&&d.role==='musketeer')v*=1.08;if(this.inAura(e))v*=1+HERO.damage;if(this.mourning(team))v*=1-HERO.mourn;return v}
+  if(key==='armor'){let v=(d.building?0:(t.armor||0)*3)+(d.baseArmor||0);if(n==='prussia'&&d.role==='musketeer')v++;if(n==='france'&&doc&&d.role==='cavalry')v+=2;if(e.buff&&e.buff.until>s.time)v+=e.buff.armor||0;if(d.hero){const a=s.loot?.[team]?.chosen;v+=a==='armor'?4:a==='pearl'?2:0;if(t.runeward)v+=2}if(t.rolledsteel&&d.role==='cannon')v+=e.kind==='steamcrawler'?2:1;if(this.inAura(e))v+=HERO.armor;return v}
+  return super.stat(e,key)}
  /* ---- 5. hero ---- */
- heroes(team){const s=this.s;if(this._heroAt!==s.time){this._heroAt=s.time;const m=new Map();for(const u of s.units)if(D[u.kind]?.hero&&!D[u.kind].companion&&u.hp>0&&!u.embarkedOn)m.set(u.team,u);this._heroMap=m}return this._heroMap.get(team)||null}
- inAura(e){if(e.__aura)return true;const d=D[e.kind];if(!d||d.hero||d.building||!(d.damage>0)||e.kind==='villager'||e.team<0||e.embarkedOn||this.sea?.(e)||this.air?.(e))return false;const h=this.heroes(e.team);return !!h&&dist(h,e)<=HERO.radius}
+ heroes(team){const s=this.s;if(this._heroAt!==s.time){this._heroAt=s.time;const m=new Map(),arr=[],us=s.units;let any=false;for(let i=0;i<us.length;i++){const u=us[i],d=D[u.kind];if(d?.hero&&!d.companion&&u.hp>0&&!u.embarkedOn){any=true;m.set(u.team,u);if(u.team>=0)arr[u.team]=u}}this._heroMap=m;this._heroArr=arr;this._heroAny=any}return this._heroAny?(team>=0?(this._heroArr[team]||null):(this._heroMap.get(team)||null)):null}
+ inAura(e){if(e.__aura)return true;if(this._heroAt===this.s.time&&!this._heroAny)return false;const d=D[e.kind];if(!d||d.hero||d.building||!(d.damage>0)||e.kind==='villager'||e.team<0||e.embarkedOn||d.domain==='sea'||d.domain==='air')return false;const h=this.heroes(e.team);if(!h)return false;const dx=h.x-e.x,dy=h.y-e.y;return dx*dx+dy*dy<=HERO.radius*HERO.radius}
  mourning(team){return (this.s.heroMourning?.[team]||0)>this.s.time}
  heroRespawnDelay(){return HERO.respawn}
  gatherRate(u,target){const v=super.gatherRate(u,target);return u.kind==='villager'&&this.heroes(u.team)?v*(1+HERO.gather):v}
@@ -126,10 +135,10 @@ class FrontierV40 extends Base{
  survey(){const s=this.s,f=this.fog;if(!f||!s.fogEnabled)return;s.surveyed??=s.nations.map(()=>[]);for(const [team,list]of this._balloonMap||[]){if(team<0)continue;for(const b of list){const r=this.sight(b)*BALLOON.surveyMult;for(let t=0;t<s.nations.length;t++){if(!this.allied(t,team))continue;const mem=f.memory[t];for(const n of s.nodes)if(n.amount>0&&!mem[n.id]&&dist(n,b)<=r){mem[n.id]={...n,remembered:true,surveyed:true};const i=Math.floor(n.y/96)*f.cols+Math.floor(n.x/96);f.explored[t][i]=1}
      for(const p of s.landmarks||[])if(dist(p,b)<=r&&!s.surveyed[t].includes(p.id)){s.surveyed[t].push(p.id);f.explored[t][Math.floor(p.y/96)*f.cols+Math.floor(p.x/96)]=1;this.emit('surveyed',{team:t,id:p.id,type:p.type})}}}}}
  /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
- sysHeroWatch(dt,c){const before=c.heroesBefore=new Map();for(const u of this.s.units)if(D[u.kind]?.hero&&!D[u.kind].companion)before.set(u.id,u.team);}
+ sysHeroWatch(dt,c){let before=null;const us=this.s.units;for(let i=0;i<us.length;i++){const u=us[i],d=D[u.kind];if(d?.hero&&!d.companion){if(!before)before=new Map();before.set(u.id,u.team)}}c.heroesBefore=before;}
  sysHeroGuardSurvey(dt,c){const before=c.heroesBefore;const s=this.s;
-  for(const [id,team]of before){if(!this.byId(id)){s.heroMourning??=s.nations.map(()=>0);s.heroMourning[team]=s.time+HERO.mournFor;this.emit('heroFallen',{team,until:s.heroMourning[team]})}}
-  if(s.ended)return;this.heroGuard();const half=Math.floor(s.time*2);if(half!==this._surveyHalf){this._surveyHalf=half;this.balloons(0);this.survey()}}
+  if(before)for(const [id,team]of before){if(!this.byId(id)){s.heroMourning??=s.nations.map(()=>0);s.heroMourning[team]=s.time+HERO.mournFor;this.emit('heroFallen',{team,until:s.heroMourning[team]})}}
+  if(s.ended)return;this.heroGuard();const half=Math.floor(s.time*2);if(half!==this._surveyHalf){this._surveyHalf=half;this.balloons(0);if(this._balloonAny)this.survey()}}
 
  /* Low-health fallback (player orders win: only heroes idle, holding, or on attack-move fall back) and computer
     hero discipline: stay with the main army or at home, never charge alone. */

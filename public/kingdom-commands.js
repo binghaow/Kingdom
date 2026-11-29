@@ -22,8 +22,12 @@ var KingdomCommands = (() => {
   var index_exports = {};
   __export(index_exports, {
     AI_TYPES: () => AI_TYPES,
+    BuildingSpatialGrid: () => BuildingSpatialGrid,
     FORMAT: () => FORMAT,
+    FlowFieldCache: () => FlowFieldCache,
+    RosterSpatialGrid: () => RosterSpatialGrid,
     TYPES: () => TYPES,
+    UnitSpatialGrid: () => UnitSpatialGrid,
     VERSION: () => VERSION,
     applyCommand: () => applyCommand,
     check: () => check,
@@ -35,6 +39,571 @@ var KingdomCommands = (() => {
     resultOf: () => resultOf,
     teamOf: () => teamOf
   });
+
+  // src/core/spatial.js
+  var UnitSpatialGrid = class {
+    constructor(cellSize = 128) {
+      this.cellSize = cellSize;
+      this.cap = 0;
+      this.count = 0;
+      this.cols = 0;
+      this.rows = 0;
+      this.maxRadius = 0;
+      this.x = null;
+      this.y = null;
+      this.r = null;
+      this.team = null;
+      this.alive = null;
+      this.next = null;
+      this.cand = null;
+      this.head = null;
+    }
+    ensureCap(n) {
+      if (n <= this.cap) return;
+      let cap = this.cap || 256;
+      while (cap < n) cap <<= 1;
+      this.cap = cap;
+      this.x = new Float64Array(cap);
+      this.y = new Float64Array(cap);
+      this.r = new Float32Array(cap);
+      this.team = new Int8Array(cap);
+      this.alive = new Uint8Array(cap);
+      this.next = new Int32Array(cap);
+      this.cand = new Int32Array(cap);
+    }
+    ensureGrid(worldW, worldH) {
+      const cs = this.cellSize;
+      const cols = Math.ceil(worldW / cs) + 2;
+      const rows = Math.ceil(worldH / cs) + 2;
+      const need = cols * rows;
+      if (!this.head || this.head.length < need) this.head = new Int32Array(need);
+      this.cols = cols;
+      this.rows = rows;
+    }
+    /* Builds the flat SoA columns and cell linked lists from `units` in O(N), zero allocations in steady state. */
+    rebuild(units, defs, worldW, worldH) {
+      const n = units.length;
+      this.ensureCap(n);
+      this.ensureGrid(worldW, worldH);
+      const cols = this.cols, rows = this.rows, total = cols * rows, cs = this.cellSize;
+      const head = this.head, next = this.next, x = this.x, y = this.y, r = this.r, team = this.team, alive2 = this.alive;
+      head.fill(-1, 0, total);
+      let maxR = 0;
+      for (let i = n - 1; i >= 0; i--) {
+        const u = units[i];
+        if (u.hp <= 0 || u.embarkedOn) {
+          alive2[i] = 0;
+          continue;
+        }
+        const rad = defs[u.kind]?.r || 0;
+        if (rad > maxR) maxR = rad;
+        alive2[i] = 1;
+        const ux = u.x, uy = u.y;
+        x[i] = ux;
+        y[i] = uy;
+        r[i] = rad;
+        team[i] = u.team;
+        let cx = Math.floor(ux / cs) + 1;
+        let cy = Math.floor(uy / cs) + 1;
+        if (cx < 0) cx = 0;
+        else if (cx >= cols) cx = cols - 1;
+        if (cy < 0) cy = 0;
+        else if (cy >= rows) cy = rows - 1;
+        const ci = cy * cols + cx;
+        next[i] = head[ci];
+        head[ci] = i;
+      }
+      this.count = n;
+      this.maxRadius = maxR;
+    }
+    /* Exact replacement for engine.js separateCrowd(): visits every overlapping pair (i < j) in strict ascending (i, j) order. */
+    separateCrowd(sim, units, defs, worldW, worldH) {
+      this.rebuild(units, defs, worldW, worldH);
+      const n = this.count, cols = this.cols, rows = this.rows, cs = this.cellSize;
+      const head = this.head, next = this.next, x = this.x, y = this.y, r = this.r, alive2 = this.alive, cand = this.cand;
+      const reach = Math.ceil(this.maxRadius * 1.6 / cs);
+      let tested = 0;
+      for (let i = 0; i < n; i++) {
+        if (!alive2[i]) continue;
+        let ax = x[i], ay = y[i];
+        const ar = r[i], a = units[i];
+        let cx = Math.floor(ax / cs) + 1;
+        let cy = Math.floor(ay / cs) + 1;
+        if (cx < 0) cx = 0;
+        else if (cx >= cols) cx = cols - 1;
+        if (cy < 0) cy = 0;
+        else if (cy >= rows) cy = rows - 1;
+        const x0 = cx > reach ? cx - reach : 0;
+        const x1 = cx + reach < cols ? cx + reach : cols - 1;
+        const y0 = cy > reach ? cy - reach : 0;
+        const y1 = cy + reach < rows ? cy + reach : rows - 1;
+        let cnt = 0;
+        for (let gy = y0; gy <= y1; gy++) {
+          const rowOff = gy * cols;
+          for (let gx = x0; gx <= x1; gx++) {
+            for (let j = head[rowOff + gx]; j !== -1; j = next[j]) {
+              if (j > i) cand[cnt++] = j;
+            }
+          }
+        }
+        if (cnt === 0) continue;
+        for (let k = 1; k < cnt; k++) {
+          const v = cand[k];
+          let m = k - 1;
+          while (m >= 0 && cand[m] > v) {
+            cand[m + 1] = cand[m];
+            m--;
+          }
+          cand[m + 1] = v;
+        }
+        for (let k = 0; k < cnt; k++) {
+          const j = cand[k];
+          tested++;
+          const dx = x[j] - ax, dy = y[j] - ay;
+          const min = (ar + r[j]) * 0.8;
+          const d2 = dx * dx + dy * dy;
+          if (d2 >= min * min || d2 <= 1e-4) continue;
+          const d = Math.hypot(dx, dy);
+          if (d < min && d > 0.01) {
+            const p = (min - d) * 0.2;
+            const nax = ax - dx / d * p, nay = ay - dy / d * p;
+            const nbx = x[j] + dx / d * p, nby = y[j] + dy / d * p;
+            if (!sim.blocked(nax, nay, a)) {
+              ax = nax;
+              ay = nay;
+              x[i] = nax;
+              y[i] = nay;
+              a.x = nax;
+              a.y = nay;
+            }
+            const b = units[j];
+            if (!sim.blocked(nbx, nby, b)) {
+              x[j] = nbx;
+              y[j] = nby;
+              b.x = nbx;
+              b.y = nby;
+            }
+          }
+        }
+      }
+      return tested;
+    }
+    /* Fast O(1) crowd check for walk() stall sidestep: checks live positions in the 3x3 cell neighborhood.
+       Because unit displacement per 0.05 s step is < 10 px and cellSize = 128 px, a 3x3 query never misses a neighbor. */
+    isCrowded(units, defs, selfId, selfR, qx, qy) {
+      const cols = this.cols, rows = this.rows, cs = this.cellSize;
+      if (!cols) return false;
+      const head = this.head, next = this.next;
+      let cx = Math.floor(qx / cs) + 1;
+      let cy = Math.floor(qy / cs) + 1;
+      if (cx < 0) cx = 0;
+      else if (cx >= cols) cx = cols - 1;
+      if (cy < 0) cy = 0;
+      else if (cy >= rows) cy = rows - 1;
+      const x0 = cx > 0 ? cx - 1 : 0, x1 = cx + 1 < cols ? cx + 1 : cols - 1;
+      const y0 = cy > 0 ? cy - 1 : 0, y1 = cy + 1 < rows ? cy + 1 : rows - 1;
+      for (let gy = y0; gy <= y1; gy++) {
+        const rowOff = gy * cols;
+        for (let gx = x0; gx <= x1; gx++) {
+          for (let j = head[rowOff + gx]; j !== -1; j = next[j]) {
+            const other = units[j];
+            if (!other || other.id === selfId || other.hp <= 0 || other.embarkedOn) continue;
+            const dx = other.x - qx, dy = other.y - qy;
+            const lim = ((defs[other.kind]?.r || 0) + selfR) * 0.9;
+            if (dx * dx + dy * dy < lim * lim) return true;
+          }
+        }
+      }
+      return false;
+    }
+    /* Nearest unit matching predicate within radius (using live coordinates inside the cell window + slack).
+       Preserves exact first-min tie-breaking by ascending unit index. */
+    nearestUnit(units, px, py, radius, pred, slack = 24) {
+      const cols = this.cols, rows = this.rows, cs = this.cellSize;
+      if (!cols) return null;
+      const head = this.head, next = this.next;
+      const rr = radius + slack, r2 = radius * radius;
+      const x0 = Math.max(0, Math.floor((px - rr) / cs) + 1);
+      const x1 = Math.min(cols - 1, Math.floor((px + rr) / cs) + 1);
+      const y0 = Math.max(0, Math.floor((py - rr) / cs) + 1);
+      const y1 = Math.min(rows - 1, Math.floor((py + rr) / cs) + 1);
+      let best = null, bestD2 = r2, bestIdx = Infinity;
+      for (let gy = y0; gy <= y1; gy++) {
+        const rowOff = gy * cols;
+        for (let gx = x0; gx <= x1; gx++) {
+          for (let j = head[rowOff + gx]; j !== -1; j = next[j]) {
+            const u = units[j];
+            if (!u || u.hp <= 0 || u.embarkedOn) continue;
+            const dx = u.x - px, dy = u.y - py, d2 = dx * dx + dy * dy;
+            if (d2 >= bestD2 && (d2 > bestD2 || j >= bestIdx)) continue;
+            if (!pred(u)) continue;
+            best = u;
+            bestD2 = d2;
+            bestIdx = j;
+          }
+        }
+      }
+      return best;
+    }
+  };
+  var RosterSpatialGrid = class {
+    constructor(cellSize = 256) {
+      this.cellSize = cellSize;
+      this.cap = 0;
+      this.cols = 0;
+      this.rows = 0;
+      this.count = 0;
+      this.x = null;
+      this.y = null;
+      this.team = null;
+      this.next = null;
+      this.head = null;
+      this.cand = null;
+      this.time = -1;
+      this.gen = -1;
+      this.n = -1;
+    }
+    ensureCap(n) {
+      if (n <= this.cap) return;
+      let cap = this.cap || 256;
+      while (cap < n) cap <<= 1;
+      this.cap = cap;
+      this.x = new Float64Array(cap);
+      this.y = new Float64Array(cap);
+      this.team = new Int8Array(cap);
+      this.next = new Int32Array(cap);
+      this.cand = new Int32Array(cap);
+    }
+    ensureGrid(worldW, worldH) {
+      const cs = this.cellSize;
+      const cols = Math.ceil(worldW / cs) + 2;
+      const rows = Math.ceil(worldH / cs) + 2;
+      const need = cols * rows;
+      if (!this.head || this.head.length < need) this.head = new Int32Array(need);
+      this.cols = cols;
+      this.rows = rows;
+    }
+    rebuild(roster, worldW, worldH, time, gen) {
+      const n = roster.length;
+      this.ensureCap(n);
+      this.ensureGrid(worldW, worldH);
+      const cols = this.cols, rows = this.rows, cs = this.cellSize;
+      const head = this.head, next = this.next, x = this.x, y = this.y, team = this.team;
+      head.fill(-1, 0, cols * rows);
+      for (let i = n - 1; i >= 0; i--) {
+        const c = roster[i];
+        const cx0 = c.x, cy0 = c.y;
+        x[i] = cx0;
+        y[i] = cy0;
+        team[i] = c.team;
+        let gx = Math.floor(cx0 / cs) + 1;
+        let gy = Math.floor(cy0 / cs) + 1;
+        if (gx < 0) gx = 0;
+        else if (gx >= cols) gx = cols - 1;
+        if (gy < 0) gy = 0;
+        else if (gy >= rows) gy = rows - 1;
+        const ci = gy * cols + gx;
+        next[i] = head[ci];
+        head[ci] = i;
+      }
+      this.count = n;
+      this.time = time;
+      this.gen = gen;
+      this.n = n;
+    }
+    /* Returns matching roster entries sorted in ascending roster order (compatible with autoTargetNear callers). */
+    querySorted(roster, px, py, radius) {
+      const cols = this.cols, rows = this.rows, cs = this.cellSize;
+      const head = this.head, next = this.next, cand = this.cand;
+      const x0 = Math.max(0, Math.floor((px - radius) / cs) + 1);
+      const x1 = Math.min(cols - 1, Math.floor((px + radius) / cs) + 1);
+      const y0 = Math.max(0, Math.floor((py - radius) / cs) + 1);
+      const y1 = Math.min(rows - 1, Math.floor((py + radius) / cs) + 1);
+      let cnt = 0;
+      for (let gy = y0; gy <= y1; gy++) {
+        const rowOff = gy * cols;
+        for (let gx = x0; gx <= x1; gx++) {
+          for (let j = head[rowOff + gx]; j !== -1; j = next[j]) cand[cnt++] = j;
+        }
+      }
+      if (cnt === 0) return [];
+      const slice = Array.from(cand.subarray(0, cnt)).sort((a, b) => a - b);
+      const out = new Array(cnt);
+      for (let i = 0; i < cnt; i++) out[i] = roster[slice[i]];
+      return out;
+    }
+    /* Zero-allocation best-target scan for acquireAutoTarget(). Preserves exact roster-order tie-breaking. */
+    findBestTarget(roster, sim, u, state, radius, radius2, slack) {
+      const cols = this.cols, rows = this.rows, cs = this.cellSize;
+      const head = this.head, next = this.next, team = this.team;
+      const ux = u.x, uy = u.y, uId = u.id, uTeam = u.team, r = radius + slack;
+      const x0 = Math.max(0, Math.floor((ux - r) / cs) + 1);
+      const x1 = Math.min(cols - 1, Math.floor((ux + r) / cs) + 1);
+      const y0 = Math.max(0, Math.floor((uy - r) / cs) + 1);
+      const y1 = Math.min(rows - 1, Math.floor((uy + r) / cs) + 1);
+      const hasCanTarget = typeof sim.canTarget === "function";
+      const ignId = state.ignoredId, ignA = state.ignoredAnchor;
+      let best = null, bestPriority = Infinity, bestDist = radius2, bestIdx = Infinity;
+      for (let gy = y0; gy <= y1; gy++) {
+        const rowOff = gy * cols;
+        for (let gx = x0; gx <= x1; gx++) {
+          for (let k = head[rowOff + gx]; k !== -1; k = next[k]) {
+            if (team[k] === uTeam) continue;
+            const c = roster[k];
+            if (c.id === uId || c.hp <= 0 || c.embarkedOn) continue;
+            const dx = c.x - ux, dy = c.y - uy, gap2 = dx * dx + dy * dy;
+            if (gap2 > radius2) continue;
+            const priority = sim.autoTargetPriority(c);
+            if (priority > bestPriority) continue;
+            if (priority === bestPriority && (gap2 > bestDist || gap2 === bestDist && k >= bestIdx)) continue;
+            if (hasCanTarget && !sim.canTarget(u, c)) continue;
+            if (c.id === ignId) {
+              if (ignA) {
+                const ax = c.x - ignA.x, ay = c.y - ignA.y;
+                if (ax * ax + ay * ay > radius2 * 0.8) continue;
+              }
+              state.ignoredId = null;
+              state.ignoredAnchor = null;
+            }
+            if (!sim.autoTargetReachable(u, c)) continue;
+            best = c;
+            bestPriority = priority;
+            bestDist = gap2;
+            bestIdx = k;
+          }
+        }
+      }
+      return best;
+    }
+  };
+  var BuildingSpatialGrid = class {
+    constructor(cellSize = 192) {
+      this.cellSize = cellSize;
+      this.cols = 0;
+      this.rows = 0;
+      this.ref = null;
+      this.len = -1;
+      this.profile = null;
+      this.cells = null;
+      this.bbByKind = /* @__PURE__ */ new Map();
+    }
+    ensure(buildings, defs, profiles, worldW, worldH) {
+      if (this.ref === buildings && this.len === buildings.length && this.profile === profiles && this.cells) return this;
+      this.ref = buildings;
+      this.len = buildings.length;
+      if (this.profile !== profiles) {
+        this.profile = profiles;
+        this.bbByKind.clear();
+      }
+      const cs = this.cellSize;
+      const cols = Math.ceil(worldW / cs) + 2;
+      const rows = Math.ceil(worldH / cs) + 2;
+      this.cols = cols;
+      this.rows = rows;
+      const cells = /* @__PURE__ */ new Map();
+      for (let i = 0; i < buildings.length; i++) {
+        const b = buildings[i];
+        const bb = this.bound(b.kind, defs, profiles);
+        const x0 = Math.max(0, Math.floor((b.x - bb) / cs) + 1);
+        const x1 = Math.min(cols - 1, Math.floor((b.x + bb) / cs) + 1);
+        const y0 = Math.max(0, Math.floor((b.y - bb) / cs) + 1);
+        const y1 = Math.min(rows - 1, Math.floor((b.y + bb) / cs) + 1);
+        for (let gy = y0; gy <= y1; gy++) {
+          const rowOff = gy * cols;
+          for (let gx = x0; gx <= x1; gx++) {
+            const key = rowOff + gx;
+            let arr = cells.get(key);
+            if (!arr) cells.set(key, arr = []);
+            arr.push(b);
+          }
+        }
+      }
+      this.cells = cells;
+      return this;
+    }
+    bound(kind, defs, profiles) {
+      let bb = this.bbByKind.get(kind);
+      if (bb === void 0) {
+        const k = defs[kind], kw = profiles?.sizes[kind]?.[0] || k.r * 2;
+        bb = Math.max(57, k.r + 18, kw * 0.4 + 18) + 1;
+        this.bbByKind.set(kind, bb);
+      }
+      return bb;
+    }
+    at(x, y) {
+      const cs = this.cellSize;
+      let cx = Math.floor(x / cs) + 1;
+      let cy = Math.floor(y / cs) + 1;
+      if (cx < 0) cx = 0;
+      else if (cx >= this.cols) cx = this.cols - 1;
+      if (cy < 0) cy = 0;
+      else if (cy >= this.rows) cy = this.rows - 1;
+      return this.cells.get(cy * this.cols + cx) || null;
+    }
+  };
+
+  // src/core/flow-field.js
+  var DX = [1, -1, 0, 0, 1, -1, 1, -1];
+  var DY = [0, 0, 1, -1, 1, 1, -1, -1];
+  var OPP = [1, 0, 3, 2, 7, 6, 5, 4];
+  var DIAG = 1.4142135623730951;
+  var INF = 1e30;
+  var MinHeap = class {
+    constructor() {
+      this.ids = [];
+      this.ds = [];
+    }
+    clear() {
+      this.ids.length = 0;
+      this.ds.length = 0;
+    }
+    push(id, d) {
+      const ids = this.ids, ds = this.ds;
+      let i = ids.length;
+      ids.push(id);
+      ds.push(d);
+      while (i) {
+        const p = i - 1 >> 1;
+        if (ds[p] < d || ds[p] === d && ids[p] < id) break;
+        ids[i] = ids[p];
+        ds[i] = ds[p];
+        i = p;
+      }
+      ids[i] = id;
+      ds[i] = d;
+    }
+    pop() {
+      const ids = this.ids, ds = this.ds;
+      const id = ids[0], lastId = ids.pop(), lastD = ds.pop();
+      const len = ids.length;
+      if (len) {
+        let i = 0;
+        while (true) {
+          let c = i * 2 + 1;
+          if (c >= len) break;
+          if (c + 1 < len && (ds[c + 1] < ds[c] || ds[c + 1] === ds[c] && ids[c + 1] < ids[c])) c++;
+          if (ds[c] > lastD || ds[c] === lastD && ids[c] >= lastId) break;
+          ids[i] = ids[c];
+          ds[i] = ds[c];
+          i = c;
+        }
+        ids[i] = lastId;
+        ds[i] = lastD;
+      }
+      return id;
+    }
+    get size() {
+      return this.ids.length;
+    }
+  };
+  var FlowFieldCache = class {
+    constructor({ threshold = 16, window = 2, maxFields = 16 } = {}) {
+      this.threshold = threshold;
+      this.window = window;
+      this.maxFields = maxFields;
+      this.byGrid = /* @__PURE__ */ new WeakMap();
+      this.scratch = null;
+      this.heap = new MinHeap();
+      this.stats = { builds: 0, hits: 0 };
+    }
+    _entry(g) {
+      let e = this.byGrid.get(g);
+      if (!e) {
+        e = { hits: /* @__PURE__ */ new Map(), fields: /* @__PURE__ */ new Map() };
+        this.byGrid.set(g, e);
+      }
+      return e;
+    }
+    /* Records a query for (g, goalCell) at simulation time `time` (seconds). Builds a shared flow field only when
+       >= threshold distinct queries hit the same goalCell within `window` seconds, avoiding Dijkstra overhead for
+       small squads or solitary gatherers while amortizing large groups to O(pathLength). */
+    acquire(g, cols, rows, goalCell, time = 0) {
+      const e = this._entry(g);
+      const existing = e.fields.get(goalCell);
+      if (existing) {
+        e.fields.delete(goalCell);
+        e.fields.set(goalCell, existing);
+        this.stats.hits++;
+        return existing;
+      }
+      let rec = e.hits.get(goalCell);
+      if (!rec || time < rec.t || time - rec.t > this.window) {
+        rec = { n: 1, t: time };
+        e.hits.set(goalCell, rec);
+        if (rec.n < this.threshold) return null;
+      } else {
+        rec.n++;
+        if (rec.n < this.threshold) return null;
+      }
+      const field = this.build(g, cols, rows, goalCell);
+      e.fields.set(goalCell, field);
+      while (e.fields.size > this.maxFields) e.fields.delete(e.fields.keys().next().value);
+      this.stats.builds++;
+      this.stats.hits++;
+      return field;
+    }
+    /* Reverse octile-cost Dijkstra from goalCell. Produces Int8Array(cols*rows): -2 = goal, -1 = unreachable, 0..7 = forward dir. */
+    build(g, cols, rows, goalCell) {
+      const total = cols * rows;
+      if (!this.scratch || this.scratch.dist.length !== total) {
+        this.scratch = { dist: new Float32Array(total), closed: new Uint32Array(total), epoch: 0 };
+      }
+      const sc = this.scratch;
+      sc.epoch = sc.epoch >= 4294967294 ? 1 : sc.epoch + 1;
+      if (sc.epoch === 1) sc.closed.fill(0);
+      const epoch = sc.epoch, dist = sc.dist, closed = sc.closed, heap = this.heap;
+      const dir = new Int8Array(total);
+      dir.fill(-1);
+      dist.fill(INF);
+      heap.clear();
+      if (goalCell < 0 || goalCell >= total || g[goalCell]) return dir;
+      dist[goalCell] = 0;
+      dir[goalCell] = -2;
+      heap.push(goalCell, 0);
+      while (heap.size) {
+        const cur = heap.pop();
+        if (closed[cur] === epoch) continue;
+        closed[cur] = epoch;
+        const x = cur % cols, y = (cur - x) / cols, base = dist[cur];
+        for (let i = 0; i < 8; i++) {
+          const dx = DX[i], dy = DY[i], nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+          const nb = ny * cols + nx;
+          if (g[nb] || closed[nb] === epoch) continue;
+          if (dx && dy && (g[y * cols + nx] || g[ny * cols + x])) continue;
+          const nd = base + (dx && dy ? DIAG : 1);
+          const prev = dist[nb];
+          if (nd < prev - 1e-6) {
+            dist[nb] = nd;
+            dir[nb] = OPP[i];
+            heap.push(nb, nd);
+          }
+        }
+      }
+      return dir;
+    }
+    /* Traces a path from startCell to goalCell using `dir`. Returns waypoint array [{x, y}, ...] matching findPathAStar format. */
+    trace(dir, cols, cell, startCell, goalCell) {
+      if (startCell === goalCell) {
+        const ex = goalCell % cols, ey = (goalCell - ex) / cols;
+        return [{ x: ex * cell + 24, y: ey * cell + 24 }];
+      }
+      if (dir[startCell] < 0) return [];
+      const path = [], maxSteps = dir.length;
+      let cur = startCell;
+      for (let steps = 0; cur !== goalCell && steps < maxSteps; steps++) {
+        const d = dir[cur];
+        if (d < 0) return [];
+        const x = cur % cols, y = (cur - x) / cols;
+        const nx = x + DX[d], ny = y + DY[d];
+        cur = ny * cols + nx;
+        path.push({ x: nx * cell + 24, y: ny * cell + 24 });
+      }
+      return cur === goalCell ? path : [];
+    }
+  };
+
+  // src/commands/index.js
   var FORMAT = "kingdom-command";
   var VERSION = 1;
   var TYPES = [

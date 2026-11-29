@@ -97,7 +97,7 @@ class HumanlikeAI extends Base{
   h.wait=-1;/* the raiding party leaves with the main army (picked first so the main wave does not absorb the riders) */if(k.harass)this.aiHarass(team,town,true);const v=super.aiLaunch(team,town,kind);if(v&&typeof v==='object'){v.human=1;v.musterEnd=v.launch+30}return v}
  aiSafePoint(team,from,town){let best=town,bd=Infinity;for(const b of this.s.buildings){if(b.team!==team||b.hp<=0||!b.complete||!(D[b.kind]?.damage>0||b.kind==='town'))continue;if(b.kind!=='town'&&dist(b,town)>1000)continue;const d=dist(b,from);if(d<bd){bd=d;best=b}}return best}
  aiRetreat(team,v,town,why){if(!this.aiHumanOn(team)||!town)return super.aiRetreat(team,v,town,why);const safe=this.aiSafePoint(team,v,town),dx=town.x-safe.x,dy=town.y-safe.y,l=Math.hypot(dx,dy)||1,off=safe===town?0:90;this.aiH(team).stats.retreats++;return super.aiRetreat(team,v,{x:safe.x+dx/l*off,y:safe.y+dy/l*off},why)}
- aiLocalPower(team,c,radius,view){let enemy=0;for(const e of view.units)if(dist(e,c)<radius&&this.aiHostileArmed(team,e))enemy+=this.aiPower(e);for(const b of view.buildings)if(b.hp>0&&b.team>=0&&this.hostile(team,b.team)&&D[b.kind]?.damage>0&&dist(b,c)<radius)enemy+=this.aiPower(b)*1.2;return enemy}
+ aiLocalPower(team,c,radius,view){const r2=radius*radius,cx=c.x,cy=c.y;let enemy=0;const vu=view.units,vb=view.buildings;for(let i=0;i<vu.length;i++){const e=vu[i],dx=e.x-cx,dy=e.y-cy;if(dx*dx+dy*dy<r2&&this.aiHostileArmed(team,e))enemy+=this.aiPower(e)}for(let i=0;i<vb.length;i++){const b=vb[i];if(b.hp<=0||b.team<0||!(D[b.kind]?.damage>0))continue;const dx=b.x-cx,dy=b.y-cy;if(dx*dx+dy*dy<r2&&this.hostile(team,b.team))enemy+=this.aiPower(b)*1.2}return enemy}
  aiWaves(team,town){if(!this.aiHumanOn(team))return super.aiWaves(team,town);this.aiWavesHuman(team,town);
   /* this layer's raiding parties are steered above; the doctrine wave loop would re-aim them at the enemy town */
   const w=this.s.aiWar[team],mine=w.waves.filter(v=>v.kind==='harass'&&v.human);if(mine.length)w.waves=w.waves.filter(v=>!mine.includes(v));super.aiWaves(team,town);
@@ -124,10 +124,10 @@ class HumanlikeAI extends Base{
    const ranged=units.filter(u=>this.stat(u,'range')>100&&D[u.kind].role!=='cannon'),melee=units.filter(u=>this.stat(u,'range')<=100&&!D[u.kind].hero);
    if(ranged.length){const rc=this.aiCentroid(ranged),reach=this.stat(ranged[0],'range')+120;let best=null,bs=0;for(const e of foes){const d=dist(e,rc);if(d>reach)continue;const sc=value(e)/(1+d/400);if(sc>bs){bs=sc;best=e}}
     if(best){const switchers=ranged.filter(u=>u.order?.type!=='attack'||u.order.id!==best.id).filter(u=>{const cur=this.aiCur(u);return !cur||cur.hp<=0||value(cur)<value(best)*.8});if(switchers.length&&this.aiAct(team)){this.order(switchers,{type:'attack',id:best.id});h.stats.focus++}}}
-   if(melee.length&&k.focus>=1){const groups=new Map();for(const u of melee){const cur=this.aiCur(u);let best=null,bs=0;for(const e of foes){const d=dist(e,u);if(d>220)continue;const sc=value(e)*(1+K.counterMultiplier(u.kind,e.kind)*.3)/(1+d/150);if(sc>bs){bs=sc;best=e}}if(!best||cur&&cur.hp>0&&(cur.id===best.id||value(cur)>=value(best)*.8))continue;if(!groups.has(best.id))groups.set(best.id,[]);groups.get(best.id).push(u)}
+   if(melee.length&&k.focus>=1){const groups=new Map();for(const u of melee){const cur=this.aiCur(u),ux=u.x,uy=u.y;let best=null,bs=0;for(let fi=0;fi<foes.length;fi++){const e=foes[fi],dx=e.x-ux,dy=e.y-uy;if(dx>220||dx<-220||dy>220||dy<-220)continue;const d2=dx*dx+dy*dy;if(d2>48400)continue;const d=Math.sqrt(d2),sc=value(e)*(1+K.counterMultiplier(u.kind,e.kind)*.3)/(1+d/150);if(sc>bs){bs=sc;best=e}}if(!best||cur&&cur.hp>0&&(cur.id===best.id||value(cur)>=value(best)*.8))continue;if(!groups.has(best.id))groups.set(best.id,[]);groups.get(best.id).push(u)}
     for(const [id,g]of groups){if(!this.aiAct(team))break;this.order(g,{type:'attack',id});h.stats.focus++}}
    /* ranged step back from melee attackers */
-   if(k.kite>0&&this.rand(0,1)<k.kite){for(const u of ranged){const m=foes.find(e=>(D[e.kind].range||0)<60&&D[e.kind].damage>0&&dist(e,u)<75);if(!m)continue;const dx=u.x-m.x,dy=u.y-m.y,l=Math.hypot(dx,dy)||1,x=u.x+dx/l*95,y=u.y+dy/l*95;if(this.blocked(x,y,u)||!this.aiAct(team))continue;this.order([u],{type:'move',x,y});h.stats.kites++}}
+   if(k.kite>0&&this.rand(0,1)<k.kite){for(const u of ranged){const ux=u.x,uy=u.y;let m=null;for(let fi=0;fi<foes.length;fi++){const e=foes[fi];if((D[e.kind].range||0)>=60||!(D[e.kind].damage>0))continue;const dx=e.x-ux,dy=e.y-uy;if(dx*dx+dy*dy<5625){m=e;break}}if(!m)continue;const dx=u.x-m.x,dy=u.y-m.y,l=Math.hypot(dx,dy)||1,x=u.x+dx/l*95,y=u.y+dy/l*95;if(this.blocked(x,y,u)||!this.aiAct(team))continue;this.order([u],{type:'move',x,y});h.stats.kites++}}
    /* siege keeps an escort: guns pull back toward the infantry when nobody is in front of them */
    const guns=units.filter(u=>D[u.kind].role==='cannon'),guards=units.filter(u=>D[u.kind].role!=='cannon');if(guns.length&&guards.length){const gc=this.aiCentroid(guards);for(const g of guns){const near=foes.some(e=>(D[e.kind].range||0)<60&&dist(e,g)<160);if((near||dist(g,gc)>260)&&this.aiAct(team)){this.order([g],{type:'move',x:gc.x+(g.x-gc.x)*.15,y:gc.y+(g.y-gc.y)*.15});h.stats.escorts++}}}}}
 
@@ -153,7 +153,7 @@ class HumanlikeAI extends Base{
  /* ---- 4. defense: flee, answer outlying alarms, rebuild ---- */
  aiDefend(team,town){const s=this.s,h=this.aiH(team),k=this.aiSkill(team),view=this.view(team),foes=view.units.filter(e=>this.aiHostileArmed(team,e)&&!this.air?.(e));
   const workers=s.units.filter(u=>u.team===team&&u.kind==='villager'&&u.hp>0&&!u.embarkedOn),eco=s.buildings.filter(b=>b.team===team&&b.hp>0&&ECO.includes(b.kind));
-  const threatened=foes.length?workers.filter(u=>foes.some(e=>dist(e,u)<300)):[],hitEco=foes.length?eco.filter(b=>foes.some(e=>dist(e,b)<320)):[];
+  const threatened=[],hitEco=[];if(foes.length){for(let wi=0;wi<workers.length;wi++){const u=workers[wi],ux=u.x,uy=u.y;for(let fi=0;fi<foes.length;fi++){const dx=foes[fi].x-ux,dy=foes[fi].y-uy;if(dx*dx+dy*dy<90000){threatened.push(u);break}}}for(let bi=0;bi<eco.length;bi++){const b=eco[bi],bx=b.x,by=b.y;for(let fi=0;fi<foes.length;fi++){const dx=foes[fi].x-bx,dy=foes[fi].y-by;if(dx*dx+dy*dy<102400){hitEco.push(b);break}}}}
   if(threatened.length||hitEco.length){if(h.alert<0)h.alert=s.time}else h.alert=-1;
   if(h.alert>=0&&s.time-h.alert>=k.react&&!this.aiMiss(team)){
    const spot=this.aiCentroid(threatened.length?threatened:hitEco),local=foes.filter(e=>dist(e,spot)<450),enemy=local.reduce((n,e)=>n+this.aiPower(e),0);
@@ -194,11 +194,14 @@ class HumanlikeAI extends Base{
  aiPlayer(team){super.aiPlayer(team);this.aiExpandTowns(team);if(!this.aiHumanOn(team)||this.s.ended)return;const town=this.townOf(team);if(!town)return;this.aiH(team);if(this.s.cooperation?.[team]?.until>this.s.time)return;this.aiCounterHall(team,town)}
  /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
  sysAIHumanlike(dt,c){this.aiScope(()=>this.aiHumanTurn());}
- /* P4 4a: computer players (behaviour registry + v42 defend/micro) run in the AI phase: they only queue commands. */
- aiHumanTurn(){const s=this.s;if(!s.ended&&AI_JOB_KEYS.length)this.aiBehaviorStep();if(s.ended||!s.aiHuman)return;for(const key of Object.keys(s.aiHuman)){const team=+key;if(!this.aiHumanOn(team))continue;const h=s.aiHuman[key];const k=this.aiSkill(team);
+ /* P4 4a / P5: computer players (behaviour registry + v42 defend/micro) run in the AI phase and only queue commands.
+    P5 compute budget: at most one AI seat runs aiDefend and at most one runs aiMicro per simulation step (additional due
+    seats run 0.05 s later on the next step), preventing multi-faction battles from piling all AI scans into one step. */
+ aiHumanTurn(){const s=this.s;if(!s.ended&&AI_JOB_KEYS.length)this.aiBehaviorStep();if(s.ended||!s.aiHuman)return;let defRan=false,micRan=false;for(const key of Object.keys(s.aiHuman)){const team=+key;if(!this.aiHumanOn(team))continue;const h=s.aiHuman[key];const k=this.aiSkill(team);
   /* alarms are checked on the reaction cadence of the difficulty (not the 7 s think), the battle micro on its own cadence */
-  if(s.time>=(h.defendAt||0)){h.defendAt=s.time+Math.max(1.5,k.react);const town=this.townOf(team);if(town)this.aiDefend(team,town)}
-  if(s.time<(h.microAt||0))continue;h.microAt=s.time+k.micro;this.aiMicro(team)}}
+  if(!defRan&&s.time>=(h.defendAt||0)){defRan=true;h.defendAt=s.time+Math.max(1.5,k.react);const town=this.townOf(team);if(town)this.aiDefend(team,town)}
+  if(!micRan&&s.time>=(h.microAt||0)){micRan=true;h.microAt=s.time+k.micro;this.aiMicro(team)}
+  if(defRan&&micRan)break}}
 }
 K.addSimLayer(HumanlikeAI,'ai-humanlike',{pre:[],post:[['ai.humanlike',HumanlikeAI.prototype.sysAIHumanlike]]});
 const api={...K,Sim:HumanlikeAI,aiHumanSkill:SKILL,aiTownPlan:TOWN_AI,registerAIBehavior,aiBehaviors:AI_BEHAVIORS,aiNavalAirLevels:NavalAir?.LEVEL};

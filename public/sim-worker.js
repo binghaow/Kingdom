@@ -119,8 +119,12 @@
         var index_exports = {};
         __export(index_exports, {
           AI_TYPES: () => AI_TYPES,
+          BuildingSpatialGrid: () => BuildingSpatialGrid2,
           FORMAT: () => FORMAT2,
+          FlowFieldCache: () => FlowFieldCache2,
+          RosterSpatialGrid: () => RosterSpatialGrid2,
           TYPES: () => TYPES2,
+          UnitSpatialGrid: () => UnitSpatialGrid2,
           VERSION: () => VERSION2,
           applyCommand: () => applyCommand2,
           check: () => check2,
@@ -132,6 +136,565 @@
           resultOf: () => resultOf3,
           teamOf: () => teamOf
         });
+        var UnitSpatialGrid2 = class {
+          constructor(cellSize = 128) {
+            this.cellSize = cellSize;
+            this.cap = 0;
+            this.count = 0;
+            this.cols = 0;
+            this.rows = 0;
+            this.maxRadius = 0;
+            this.x = null;
+            this.y = null;
+            this.r = null;
+            this.team = null;
+            this.alive = null;
+            this.next = null;
+            this.cand = null;
+            this.head = null;
+          }
+          ensureCap(n) {
+            if (n <= this.cap) return;
+            let cap = this.cap || 256;
+            while (cap < n) cap <<= 1;
+            this.cap = cap;
+            this.x = new Float64Array(cap);
+            this.y = new Float64Array(cap);
+            this.r = new Float32Array(cap);
+            this.team = new Int8Array(cap);
+            this.alive = new Uint8Array(cap);
+            this.next = new Int32Array(cap);
+            this.cand = new Int32Array(cap);
+          }
+          ensureGrid(worldW, worldH) {
+            const cs = this.cellSize;
+            const cols = Math.ceil(worldW / cs) + 2;
+            const rows = Math.ceil(worldH / cs) + 2;
+            const need = cols * rows;
+            if (!this.head || this.head.length < need) this.head = new Int32Array(need);
+            this.cols = cols;
+            this.rows = rows;
+          }
+          /* Builds the flat SoA columns and cell linked lists from `units` in O(N), zero allocations in steady state. */
+          rebuild(units, defs, worldW, worldH) {
+            const n = units.length;
+            this.ensureCap(n);
+            this.ensureGrid(worldW, worldH);
+            const cols = this.cols, rows = this.rows, total = cols * rows, cs = this.cellSize;
+            const head = this.head, next = this.next, x = this.x, y = this.y, r = this.r, team = this.team, alive22 = this.alive;
+            head.fill(-1, 0, total);
+            let maxR = 0;
+            for (let i = n - 1; i >= 0; i--) {
+              const u = units[i];
+              if (u.hp <= 0 || u.embarkedOn) {
+                alive22[i] = 0;
+                continue;
+              }
+              const rad = defs[u.kind]?.r || 0;
+              if (rad > maxR) maxR = rad;
+              alive22[i] = 1;
+              const ux = u.x, uy = u.y;
+              x[i] = ux;
+              y[i] = uy;
+              r[i] = rad;
+              team[i] = u.team;
+              let cx = Math.floor(ux / cs) + 1;
+              let cy = Math.floor(uy / cs) + 1;
+              if (cx < 0) cx = 0;
+              else if (cx >= cols) cx = cols - 1;
+              if (cy < 0) cy = 0;
+              else if (cy >= rows) cy = rows - 1;
+              const ci = cy * cols + cx;
+              next[i] = head[ci];
+              head[ci] = i;
+            }
+            this.count = n;
+            this.maxRadius = maxR;
+          }
+          /* Exact replacement for engine.js separateCrowd(): visits every overlapping pair (i < j) in strict ascending (i, j) order. */
+          separateCrowd(sim, units, defs, worldW, worldH) {
+            this.rebuild(units, defs, worldW, worldH);
+            const n = this.count, cols = this.cols, rows = this.rows, cs = this.cellSize;
+            const head = this.head, next = this.next, x = this.x, y = this.y, r = this.r, alive22 = this.alive, cand = this.cand;
+            const reach = Math.ceil(this.maxRadius * 1.6 / cs);
+            let tested = 0;
+            for (let i = 0; i < n; i++) {
+              if (!alive22[i]) continue;
+              let ax = x[i], ay = y[i];
+              const ar = r[i], a = units[i];
+              let cx = Math.floor(ax / cs) + 1;
+              let cy = Math.floor(ay / cs) + 1;
+              if (cx < 0) cx = 0;
+              else if (cx >= cols) cx = cols - 1;
+              if (cy < 0) cy = 0;
+              else if (cy >= rows) cy = rows - 1;
+              const x0 = cx > reach ? cx - reach : 0;
+              const x1 = cx + reach < cols ? cx + reach : cols - 1;
+              const y0 = cy > reach ? cy - reach : 0;
+              const y1 = cy + reach < rows ? cy + reach : rows - 1;
+              let cnt = 0;
+              for (let gy = y0; gy <= y1; gy++) {
+                const rowOff = gy * cols;
+                for (let gx = x0; gx <= x1; gx++) {
+                  for (let j = head[rowOff + gx]; j !== -1; j = next[j]) {
+                    if (j > i) cand[cnt++] = j;
+                  }
+                }
+              }
+              if (cnt === 0) continue;
+              for (let k = 1; k < cnt; k++) {
+                const v = cand[k];
+                let m = k - 1;
+                while (m >= 0 && cand[m] > v) {
+                  cand[m + 1] = cand[m];
+                  m--;
+                }
+                cand[m + 1] = v;
+              }
+              for (let k = 0; k < cnt; k++) {
+                const j = cand[k];
+                tested++;
+                const dx = x[j] - ax, dy = y[j] - ay;
+                const min = (ar + r[j]) * 0.8;
+                const d2 = dx * dx + dy * dy;
+                if (d2 >= min * min || d2 <= 1e-4) continue;
+                const d = Math.hypot(dx, dy);
+                if (d < min && d > 0.01) {
+                  const p = (min - d) * 0.2;
+                  const nax = ax - dx / d * p, nay = ay - dy / d * p;
+                  const nbx = x[j] + dx / d * p, nby = y[j] + dy / d * p;
+                  if (!sim.blocked(nax, nay, a)) {
+                    ax = nax;
+                    ay = nay;
+                    x[i] = nax;
+                    y[i] = nay;
+                    a.x = nax;
+                    a.y = nay;
+                  }
+                  const b = units[j];
+                  if (!sim.blocked(nbx, nby, b)) {
+                    x[j] = nbx;
+                    y[j] = nby;
+                    b.x = nbx;
+                    b.y = nby;
+                  }
+                }
+              }
+            }
+            return tested;
+          }
+          /* Fast O(1) crowd check for walk() stall sidestep: checks live positions in the 3x3 cell neighborhood.
+             Because unit displacement per 0.05 s step is < 10 px and cellSize = 128 px, a 3x3 query never misses a neighbor. */
+          isCrowded(units, defs, selfId, selfR, qx, qy) {
+            const cols = this.cols, rows = this.rows, cs = this.cellSize;
+            if (!cols) return false;
+            const head = this.head, next = this.next;
+            let cx = Math.floor(qx / cs) + 1;
+            let cy = Math.floor(qy / cs) + 1;
+            if (cx < 0) cx = 0;
+            else if (cx >= cols) cx = cols - 1;
+            if (cy < 0) cy = 0;
+            else if (cy >= rows) cy = rows - 1;
+            const x0 = cx > 0 ? cx - 1 : 0, x1 = cx + 1 < cols ? cx + 1 : cols - 1;
+            const y0 = cy > 0 ? cy - 1 : 0, y1 = cy + 1 < rows ? cy + 1 : rows - 1;
+            for (let gy = y0; gy <= y1; gy++) {
+              const rowOff = gy * cols;
+              for (let gx = x0; gx <= x1; gx++) {
+                for (let j = head[rowOff + gx]; j !== -1; j = next[j]) {
+                  const other = units[j];
+                  if (!other || other.id === selfId || other.hp <= 0 || other.embarkedOn) continue;
+                  const dx = other.x - qx, dy = other.y - qy;
+                  const lim = ((defs[other.kind]?.r || 0) + selfR) * 0.9;
+                  if (dx * dx + dy * dy < lim * lim) return true;
+                }
+              }
+            }
+            return false;
+          }
+          /* Nearest unit matching predicate within radius (using live coordinates inside the cell window + slack).
+             Preserves exact first-min tie-breaking by ascending unit index. */
+          nearestUnit(units, px, py, radius, pred, slack = 24) {
+            const cols = this.cols, rows = this.rows, cs = this.cellSize;
+            if (!cols) return null;
+            const head = this.head, next = this.next;
+            const rr = radius + slack, r2 = radius * radius;
+            const x0 = Math.max(0, Math.floor((px - rr) / cs) + 1);
+            const x1 = Math.min(cols - 1, Math.floor((px + rr) / cs) + 1);
+            const y0 = Math.max(0, Math.floor((py - rr) / cs) + 1);
+            const y1 = Math.min(rows - 1, Math.floor((py + rr) / cs) + 1);
+            let best = null, bestD2 = r2, bestIdx = Infinity;
+            for (let gy = y0; gy <= y1; gy++) {
+              const rowOff = gy * cols;
+              for (let gx = x0; gx <= x1; gx++) {
+                for (let j = head[rowOff + gx]; j !== -1; j = next[j]) {
+                  const u = units[j];
+                  if (!u || u.hp <= 0 || u.embarkedOn) continue;
+                  const dx = u.x - px, dy = u.y - py, d2 = dx * dx + dy * dy;
+                  if (d2 >= bestD2 && (d2 > bestD2 || j >= bestIdx)) continue;
+                  if (!pred(u)) continue;
+                  best = u;
+                  bestD2 = d2;
+                  bestIdx = j;
+                }
+              }
+            }
+            return best;
+          }
+        };
+        var RosterSpatialGrid2 = class {
+          constructor(cellSize = 256) {
+            this.cellSize = cellSize;
+            this.cap = 0;
+            this.cols = 0;
+            this.rows = 0;
+            this.count = 0;
+            this.x = null;
+            this.y = null;
+            this.team = null;
+            this.next = null;
+            this.head = null;
+            this.cand = null;
+            this.time = -1;
+            this.gen = -1;
+            this.n = -1;
+          }
+          ensureCap(n) {
+            if (n <= this.cap) return;
+            let cap = this.cap || 256;
+            while (cap < n) cap <<= 1;
+            this.cap = cap;
+            this.x = new Float64Array(cap);
+            this.y = new Float64Array(cap);
+            this.team = new Int8Array(cap);
+            this.next = new Int32Array(cap);
+            this.cand = new Int32Array(cap);
+          }
+          ensureGrid(worldW, worldH) {
+            const cs = this.cellSize;
+            const cols = Math.ceil(worldW / cs) + 2;
+            const rows = Math.ceil(worldH / cs) + 2;
+            const need = cols * rows;
+            if (!this.head || this.head.length < need) this.head = new Int32Array(need);
+            this.cols = cols;
+            this.rows = rows;
+          }
+          rebuild(roster, worldW, worldH, time, gen) {
+            const n = roster.length;
+            this.ensureCap(n);
+            this.ensureGrid(worldW, worldH);
+            const cols = this.cols, rows = this.rows, cs = this.cellSize;
+            const head = this.head, next = this.next, x = this.x, y = this.y, team = this.team;
+            head.fill(-1, 0, cols * rows);
+            for (let i = n - 1; i >= 0; i--) {
+              const c = roster[i];
+              const cx0 = c.x, cy0 = c.y;
+              x[i] = cx0;
+              y[i] = cy0;
+              team[i] = c.team;
+              let gx = Math.floor(cx0 / cs) + 1;
+              let gy = Math.floor(cy0 / cs) + 1;
+              if (gx < 0) gx = 0;
+              else if (gx >= cols) gx = cols - 1;
+              if (gy < 0) gy = 0;
+              else if (gy >= rows) gy = rows - 1;
+              const ci = gy * cols + gx;
+              next[i] = head[ci];
+              head[ci] = i;
+            }
+            this.count = n;
+            this.time = time;
+            this.gen = gen;
+            this.n = n;
+          }
+          /* Returns matching roster entries sorted in ascending roster order (compatible with autoTargetNear callers). */
+          querySorted(roster, px, py, radius) {
+            const cols = this.cols, rows = this.rows, cs = this.cellSize;
+            const head = this.head, next = this.next, cand = this.cand;
+            const x0 = Math.max(0, Math.floor((px - radius) / cs) + 1);
+            const x1 = Math.min(cols - 1, Math.floor((px + radius) / cs) + 1);
+            const y0 = Math.max(0, Math.floor((py - radius) / cs) + 1);
+            const y1 = Math.min(rows - 1, Math.floor((py + radius) / cs) + 1);
+            let cnt = 0;
+            for (let gy = y0; gy <= y1; gy++) {
+              const rowOff = gy * cols;
+              for (let gx = x0; gx <= x1; gx++) {
+                for (let j = head[rowOff + gx]; j !== -1; j = next[j]) cand[cnt++] = j;
+              }
+            }
+            if (cnt === 0) return [];
+            const slice = Array.from(cand.subarray(0, cnt)).sort((a, b) => a - b);
+            const out = new Array(cnt);
+            for (let i = 0; i < cnt; i++) out[i] = roster[slice[i]];
+            return out;
+          }
+          /* Zero-allocation best-target scan for acquireAutoTarget(). Preserves exact roster-order tie-breaking. */
+          findBestTarget(roster, sim, u, state, radius, radius2, slack) {
+            const cols = this.cols, rows = this.rows, cs = this.cellSize;
+            const head = this.head, next = this.next, team = this.team;
+            const ux = u.x, uy = u.y, uId = u.id, uTeam = u.team, r = radius + slack;
+            const x0 = Math.max(0, Math.floor((ux - r) / cs) + 1);
+            const x1 = Math.min(cols - 1, Math.floor((ux + r) / cs) + 1);
+            const y0 = Math.max(0, Math.floor((uy - r) / cs) + 1);
+            const y1 = Math.min(rows - 1, Math.floor((uy + r) / cs) + 1);
+            const hasCanTarget = typeof sim.canTarget === "function";
+            const ignId = state.ignoredId, ignA = state.ignoredAnchor;
+            let best = null, bestPriority = Infinity, bestDist = radius2, bestIdx = Infinity;
+            for (let gy = y0; gy <= y1; gy++) {
+              const rowOff = gy * cols;
+              for (let gx = x0; gx <= x1; gx++) {
+                for (let k = head[rowOff + gx]; k !== -1; k = next[k]) {
+                  if (team[k] === uTeam) continue;
+                  const c = roster[k];
+                  if (c.id === uId || c.hp <= 0 || c.embarkedOn) continue;
+                  const dx = c.x - ux, dy = c.y - uy, gap2 = dx * dx + dy * dy;
+                  if (gap2 > radius2) continue;
+                  const priority = sim.autoTargetPriority(c);
+                  if (priority > bestPriority) continue;
+                  if (priority === bestPriority && (gap2 > bestDist || gap2 === bestDist && k >= bestIdx)) continue;
+                  if (hasCanTarget && !sim.canTarget(u, c)) continue;
+                  if (c.id === ignId) {
+                    if (ignA) {
+                      const ax = c.x - ignA.x, ay = c.y - ignA.y;
+                      if (ax * ax + ay * ay > radius2 * 0.8) continue;
+                    }
+                    state.ignoredId = null;
+                    state.ignoredAnchor = null;
+                  }
+                  if (!sim.autoTargetReachable(u, c)) continue;
+                  best = c;
+                  bestPriority = priority;
+                  bestDist = gap2;
+                  bestIdx = k;
+                }
+              }
+            }
+            return best;
+          }
+        };
+        var BuildingSpatialGrid2 = class {
+          constructor(cellSize = 192) {
+            this.cellSize = cellSize;
+            this.cols = 0;
+            this.rows = 0;
+            this.ref = null;
+            this.len = -1;
+            this.profile = null;
+            this.cells = null;
+            this.bbByKind = /* @__PURE__ */ new Map();
+          }
+          ensure(buildings, defs, profiles, worldW, worldH) {
+            if (this.ref === buildings && this.len === buildings.length && this.profile === profiles && this.cells) return this;
+            this.ref = buildings;
+            this.len = buildings.length;
+            if (this.profile !== profiles) {
+              this.profile = profiles;
+              this.bbByKind.clear();
+            }
+            const cs = this.cellSize;
+            const cols = Math.ceil(worldW / cs) + 2;
+            const rows = Math.ceil(worldH / cs) + 2;
+            this.cols = cols;
+            this.rows = rows;
+            const cells = /* @__PURE__ */ new Map();
+            for (let i = 0; i < buildings.length; i++) {
+              const b = buildings[i];
+              const bb = this.bound(b.kind, defs, profiles);
+              const x0 = Math.max(0, Math.floor((b.x - bb) / cs) + 1);
+              const x1 = Math.min(cols - 1, Math.floor((b.x + bb) / cs) + 1);
+              const y0 = Math.max(0, Math.floor((b.y - bb) / cs) + 1);
+              const y1 = Math.min(rows - 1, Math.floor((b.y + bb) / cs) + 1);
+              for (let gy = y0; gy <= y1; gy++) {
+                const rowOff = gy * cols;
+                for (let gx = x0; gx <= x1; gx++) {
+                  const key = rowOff + gx;
+                  let arr = cells.get(key);
+                  if (!arr) cells.set(key, arr = []);
+                  arr.push(b);
+                }
+              }
+            }
+            this.cells = cells;
+            return this;
+          }
+          bound(kind, defs, profiles) {
+            let bb = this.bbByKind.get(kind);
+            if (bb === void 0) {
+              const k = defs[kind], kw = profiles?.sizes[kind]?.[0] || k.r * 2;
+              bb = Math.max(57, k.r + 18, kw * 0.4 + 18) + 1;
+              this.bbByKind.set(kind, bb);
+            }
+            return bb;
+          }
+          at(x, y) {
+            const cs = this.cellSize;
+            let cx = Math.floor(x / cs) + 1;
+            let cy = Math.floor(y / cs) + 1;
+            if (cx < 0) cx = 0;
+            else if (cx >= this.cols) cx = this.cols - 1;
+            if (cy < 0) cy = 0;
+            else if (cy >= this.rows) cy = this.rows - 1;
+            return this.cells.get(cy * this.cols + cx) || null;
+          }
+        };
+        var DX = [1, -1, 0, 0, 1, -1, 1, -1];
+        var DY = [0, 0, 1, -1, 1, 1, -1, -1];
+        var OPP = [1, 0, 3, 2, 7, 6, 5, 4];
+        var DIAG = 1.4142135623730951;
+        var INF = 1e30;
+        var MinHeap = class {
+          constructor() {
+            this.ids = [];
+            this.ds = [];
+          }
+          clear() {
+            this.ids.length = 0;
+            this.ds.length = 0;
+          }
+          push(id, d) {
+            const ids = this.ids, ds = this.ds;
+            let i = ids.length;
+            ids.push(id);
+            ds.push(d);
+            while (i) {
+              const p = i - 1 >> 1;
+              if (ds[p] < d || ds[p] === d && ids[p] < id) break;
+              ids[i] = ids[p];
+              ds[i] = ds[p];
+              i = p;
+            }
+            ids[i] = id;
+            ds[i] = d;
+          }
+          pop() {
+            const ids = this.ids, ds = this.ds;
+            const id = ids[0], lastId = ids.pop(), lastD = ds.pop();
+            const len = ids.length;
+            if (len) {
+              let i = 0;
+              while (true) {
+                let c = i * 2 + 1;
+                if (c >= len) break;
+                if (c + 1 < len && (ds[c + 1] < ds[c] || ds[c + 1] === ds[c] && ids[c + 1] < ids[c])) c++;
+                if (ds[c] > lastD || ds[c] === lastD && ids[c] >= lastId) break;
+                ids[i] = ids[c];
+                ds[i] = ds[c];
+                i = c;
+              }
+              ids[i] = lastId;
+              ds[i] = lastD;
+            }
+            return id;
+          }
+          get size() {
+            return this.ids.length;
+          }
+        };
+        var FlowFieldCache2 = class {
+          constructor({ threshold = 16, window: window2 = 2, maxFields = 16 } = {}) {
+            this.threshold = threshold;
+            this.window = window2;
+            this.maxFields = maxFields;
+            this.byGrid = /* @__PURE__ */ new WeakMap();
+            this.scratch = null;
+            this.heap = new MinHeap();
+            this.stats = { builds: 0, hits: 0 };
+          }
+          _entry(g) {
+            let e = this.byGrid.get(g);
+            if (!e) {
+              e = { hits: /* @__PURE__ */ new Map(), fields: /* @__PURE__ */ new Map() };
+              this.byGrid.set(g, e);
+            }
+            return e;
+          }
+          /* Records a query for (g, goalCell) at simulation time `time` (seconds). Builds a shared flow field only when
+             >= threshold distinct queries hit the same goalCell within `window` seconds, avoiding Dijkstra overhead for
+             small squads or solitary gatherers while amortizing large groups to O(pathLength). */
+          acquire(g, cols, rows, goalCell, time = 0) {
+            const e = this._entry(g);
+            const existing = e.fields.get(goalCell);
+            if (existing) {
+              e.fields.delete(goalCell);
+              e.fields.set(goalCell, existing);
+              this.stats.hits++;
+              return existing;
+            }
+            let rec = e.hits.get(goalCell);
+            if (!rec || time < rec.t || time - rec.t > this.window) {
+              rec = { n: 1, t: time };
+              e.hits.set(goalCell, rec);
+              if (rec.n < this.threshold) return null;
+            } else {
+              rec.n++;
+              if (rec.n < this.threshold) return null;
+            }
+            const field = this.build(g, cols, rows, goalCell);
+            e.fields.set(goalCell, field);
+            while (e.fields.size > this.maxFields) e.fields.delete(e.fields.keys().next().value);
+            this.stats.builds++;
+            this.stats.hits++;
+            return field;
+          }
+          /* Reverse octile-cost Dijkstra from goalCell. Produces Int8Array(cols*rows): -2 = goal, -1 = unreachable, 0..7 = forward dir. */
+          build(g, cols, rows, goalCell) {
+            const total = cols * rows;
+            if (!this.scratch || this.scratch.dist.length !== total) {
+              this.scratch = { dist: new Float32Array(total), closed: new Uint32Array(total), epoch: 0 };
+            }
+            const sc = this.scratch;
+            sc.epoch = sc.epoch >= 4294967294 ? 1 : sc.epoch + 1;
+            if (sc.epoch === 1) sc.closed.fill(0);
+            const epoch = sc.epoch, dist = sc.dist, closed = sc.closed, heap = this.heap;
+            const dir = new Int8Array(total);
+            dir.fill(-1);
+            dist.fill(INF);
+            heap.clear();
+            if (goalCell < 0 || goalCell >= total || g[goalCell]) return dir;
+            dist[goalCell] = 0;
+            dir[goalCell] = -2;
+            heap.push(goalCell, 0);
+            while (heap.size) {
+              const cur = heap.pop();
+              if (closed[cur] === epoch) continue;
+              closed[cur] = epoch;
+              const x = cur % cols, y = (cur - x) / cols, base = dist[cur];
+              for (let i = 0; i < 8; i++) {
+                const dx = DX[i], dy = DY[i], nx = x + dx, ny = y + dy;
+                if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+                const nb = ny * cols + nx;
+                if (g[nb] || closed[nb] === epoch) continue;
+                if (dx && dy && (g[y * cols + nx] || g[ny * cols + x])) continue;
+                const nd = base + (dx && dy ? DIAG : 1);
+                const prev = dist[nb];
+                if (nd < prev - 1e-6) {
+                  dist[nb] = nd;
+                  dir[nb] = OPP[i];
+                  heap.push(nb, nd);
+                }
+              }
+            }
+            return dir;
+          }
+          /* Traces a path from startCell to goalCell using `dir`. Returns waypoint array [{x, y}, ...] matching findPathAStar format. */
+          trace(dir, cols, cell, startCell, goalCell) {
+            if (startCell === goalCell) {
+              const ex = goalCell % cols, ey = (goalCell - ex) / cols;
+              return [{ x: ex * cell + 24, y: ey * cell + 24 }];
+            }
+            if (dir[startCell] < 0) return [];
+            const path = [], maxSteps = dir.length;
+            let cur = startCell;
+            for (let steps = 0; cur !== goalCell && steps < maxSteps; steps++) {
+              const d = dir[cur];
+              if (d < 0) return [];
+              const x = cur % cols, y = (cur - x) / cols;
+              const nx = x + DX[d], ny = y + DY[d];
+              cur = ny * cols + nx;
+              path.push({ x: nx * cell + 24, y: ny * cell + 24 });
+            }
+            return cur === goalCell ? path : [];
+          }
+        };
         var FORMAT2 = "kingdom-command";
         var VERSION2 = 1;
         var TYPES2 = [
@@ -355,19 +918,25 @@
         const center = (y) => MAP.width / 2 + Math.sin(y / 360) * 150;
         const river = (x, y) => Math.abs(x - center(y)) < 57 && !MAP.bridges.some((b) => Math.abs(y - b) < 53);
         class Heap {
-          constructor() {
-            this.ids = [];
-            this.fs = [];
+          constructor(cap = 512) {
+            this.ids = new Int32Array(cap);
+            this.fs = new Float64Array(cap);
+            this.len = 0;
           }
           clear() {
-            this.ids.length = 0;
-            this.fs.length = 0;
+            this.len = 0;
+          }
+          _grow() {
+            const n = this.ids.length << 1, ni = new Int32Array(n), nf = new Float64Array(n);
+            ni.set(this.ids);
+            nf.set(this.fs);
+            this.ids = ni;
+            this.fs = nf;
           }
           push(id, f) {
+            if (this.len >= this.ids.length) this._grow();
             const ids = this.ids, fs = this.fs;
-            let i = ids.length;
-            ids.push(id);
-            fs.push(f);
+            let i = this.len++;
             while (i) {
               const p = i - 1 >> 1;
               if (fs[p] <= f) break;
@@ -379,12 +948,14 @@
             fs[i] = f;
           }
           pop() {
-            const ids = this.ids, fs = this.fs, id = ids[0], lastId = ids.pop(), lastF = fs.pop();
-            if (ids.length) {
+            const ids = this.ids, fs = this.fs, id = ids[0], len = --this.len;
+            if (len) {
+              const lastId = ids[len], lastF = fs[len];
               let i = 0;
-              while (i * 2 + 1 < ids.length) {
-                let child = i * 2 + 1;
-                if (child + 1 < ids.length && fs[child + 1] < fs[child]) child++;
+              while (true) {
+                let child = (i << 1) + 1;
+                if (child >= len) break;
+                if (child + 1 < len && fs[child + 1] < fs[child]) child++;
                 if (fs[child] >= lastF) break;
                 ids[i] = ids[child];
                 fs[i] = fs[child];
@@ -396,7 +967,7 @@
             return id;
           }
           get size() {
-            return this.ids.length;
+            return this.len;
           }
         }
         const PATH_DX = [1, -1, 0, 0, 1, -1, 1, -1], PATH_DY = [0, 0, 1, -1, 1, 1, -1, -1], PATH_DIAGONAL = 1.4142135623730951, PATH_HEURISTIC_DIAGONAL = PATH_DIAGONAL - 1, WALK_DRIFT_PX = 12, WALK_DRIFT_SEC = 1.5, WALK_OFFSETS = [Math.PI / 2, -Math.PI / 2, Math.PI * 0.75, -Math.PI * 0.75, Math.PI, 0], WALK_SIDESTEP = [Math.PI / 2, Math.PI * 0.75, -Math.PI / 2, -Math.PI * 0.75];
@@ -645,55 +1216,29 @@
             return x < 20 || y < 20 || x > MAP.width - 20 || y > MAP.height - 20 || river(x, y) || this.s.buildings.some((b) => b.hp > 0 && distance(b, { x, y }) < D[b.kind].r + 9);
           }
           separateCrowd() {
-            const units = this.s.units, buckets = this._collisionBuckets || (this._collisionBuckets = /* @__PURE__ */ new Map()), pool = this._collisionBucketPool || (this._collisionBucketPool = []), candidates = this._collisionCandidates || (this._collisionCandidates = []), CELL = 128;
-            buckets.clear();
-            let bucketCount = 0, maxRadius = 0;
-            for (let i = 0; i < units.length; i++) {
-              const u = units[i];
-              if (u.hp <= 0 || u.embarkedOn) continue;
-              const radius = D[u.kind]?.r || 0;
-              if (radius > maxRadius) maxRadius = radius;
-              const cx = Math.floor(u.x / CELL), cy = Math.floor(u.y / CELL), key = cy * 65536 + cx;
-              let bucket = buckets.get(key);
-              if (!bucket) {
-                bucket = pool[bucketCount] || (pool[bucketCount] = []);
-                bucket.length = 0;
-                buckets.set(key, bucket);
-                bucketCount++;
-              }
-              bucket.push(i);
+            const g = this._unitGrid || (this._unitGrid = new Commands.UnitSpatialGrid(128));
+            this._unitGridTick = this._ticks || 0;
+            return g.separateCrowd(this, this.s.units, D, MAP.width, MAP.height);
+          }
+          unitGrid(force = false) {
+            let g = this._unitGrid;
+            if (!g) g = this._unitGrid = new Commands.UnitSpatialGrid(128);
+            const t = this._ticks || 0;
+            if (force || this._unitGridTick !== t || g.count !== this.s.units.length) {
+              g.rebuild(this.s.units, D, MAP.width, MAP.height);
+              this._unitGridTick = t;
             }
-            const reach = Math.ceil(maxRadius * 1.6 / CELL);
-            let tested = 0;
-            for (let i = 0; i < units.length; i++) {
-              const a = units[i];
-              if (a.hp <= 0 || a.embarkedOn) continue;
-              const cx = Math.floor(a.x / CELL), cy = Math.floor(a.y / CELL);
-              candidates.length = 0;
-              for (let y = cy - reach; y <= cy + reach; y++) for (let x = cx - reach; x <= cx + reach; x++) {
-                const bucket = buckets.get(y * 65536 + x);
-                if (bucket) {
-                  for (const j of bucket) if (j > i) candidates.push(j);
-                }
-              }
-              candidates.sort((a2, b) => a2 - b);
-              for (const j of candidates) {
-                tested++;
-                const b = units[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = (D[a.kind].r + D[b.kind].r) * 0.8;
-                if (d < min && d > 0.01) {
-                  const p = (min - d) * 0.2, ax = a.x - dx / d * p, ay = a.y - dy / d * p, bx = b.x + dx / d * p, by = b.y + dy / d * p;
-                  if (!this.blocked(ax, ay, a)) {
-                    a.x = ax;
-                    a.y = ay;
-                  }
-                  if (!this.blocked(bx, by, b)) {
-                    b.x = bx;
-                    b.y = by;
-                  }
-                }
-              }
+            return g;
+          }
+          buildingClear(x, y, pad) {
+            const bs = this.s.buildings;
+            for (let i = 0; i < bs.length; i++) {
+              const b = bs[i];
+              if (b.hp <= 0) continue;
+              const dx = b.x - x, dy = b.y - y, lim = D[b.kind].r + pad;
+              if (dx * dx + dy * dy < lim * lim) return false;
             }
-            return tested;
+            return true;
           }
           getGrid() {
             if (this.grid) return this.grid;
@@ -732,6 +1277,23 @@
             if (hit) {
               if (getPerfSink()) this._perfPathExpanded = 0;
               return hit.map((p) => ({ x: p.x, y: p.y }));
+            }
+            const start = sy * cols + sx, end = ey * cols + ex;
+            if (!g[end] && start !== end && !g[start]) {
+              const regions = pathRegions(g, cols, rows);
+              if (regions[start] !== regions[end]) {
+                if (getPerfSink()) this._perfPathExpanded = 0;
+                memo.map.set(key, []);
+                return [];
+              }
+              const ff = this._flowFields || (this._flowFields = new Commands.FlowFieldCache({ threshold: 16, window: 2, maxFields: 16 }));
+              const dir = ff.acquire(g, cols, rows, end, this.s.time);
+              if (dir) {
+                if (getPerfSink()) this._perfPathExpanded = 0;
+                const path2 = ff.trace(dir, cols, cell, start, end);
+                memo.map.set(key, path2.map((p) => ({ x: p.x, y: p.y })));
+                return path2;
+              }
             }
             const path = (this.findPathAStar || Sim.prototype.findPathAStar).call(this, u, tx, ty);
             memo.map.set(key, path.map((p) => ({ x: p.x, y: p.y })));
@@ -827,29 +1389,43 @@
           }
           walk(u, target, stop, dt) {
             const failures = this.pathFailures ?? (this.pathFailures = /* @__PURE__ */ new Map()), goals = this.pathGoals ?? (this.pathGoals = /* @__PURE__ */ new Map());
-            if (distance(u, target) <= stop) {
+            const tdx = u.x - target.x, tdy = u.y - target.y;
+            if (tdx * tdx + tdy * tdy <= stop * stop) {
               u.path = [];
-              failures.delete(u.id);
+              if (failures.size) failures.delete(u.id);
               goals.delete(u.id);
               this.walkStall?.delete(u.id);
               if (u.drift) u.drift = void 0;
               return true;
             }
-            const cell = MAP.cell, key = `${target.id ?? ""}:${Math.floor(target.x / cell)}:${Math.floor(target.y / cell)}`, failed = failures.get(u.id);
+            const cell = MAP.cell, tid = target.id ?? "", tcx = Math.floor(target.x / cell), tcy = Math.floor(target.y / cell), gt = this._goalTuple || (this._goalTuple = /* @__PURE__ */ new Map());
+            let rec = gt.get(u.id), key;
+            if (rec && rec.id === tid && rec.cx === tcx && rec.cy === tcy) key = rec.k;
+            else {
+              key = tid + ":" + tcx + ":" + tcy;
+              if (rec) {
+                rec.id = tid;
+                rec.cx = tcx;
+                rec.cy = tcy;
+                rec.k = key;
+              } else gt.set(u.id, { id: tid, cx: tcx, cy: tcy, k: key });
+            }
+            let failed = failures.size ? failures.get(u.id) : void 0;
             goals.set(u.id, key);
             if (failed && failed.key !== key) {
               failures.delete(u.id);
+              failed = void 0;
               u.repath = 0;
             }
             u.repath = (u.repath || 0) - dt;
-            const current = failures.get(u.id);
-            if (!u.path.length && current?.key === key && u.repath > 0) return false;
+            if (!u.path.length && failed && u.repath > 0) return false;
             if ((!u.path.length || u.repath <= 0) && this.pathBudget(u)) {
               u.path = this.findPath(u, target.x, target.y);
               this._pathBudget.n += 1 + u.path.length / 20;
               u.repath = 1.8;
-              if (u.path.length) failures.delete(u.id);
-              else failures.set(u.id, { key });
+              if (u.path.length) {
+                if (failed) failures.delete(u.id);
+              } else failures.set(u.id, { key });
             }
             if (!u.path.length) return false;
             const p = u.path[0], dx = p.x - u.x, dy = p.y - u.y, d = Math.hypot(dx, dy), step = this.stat(u, "speed") * dt, oldX = u.x, oldY = u.y;
@@ -857,7 +1433,8 @@
               u.x = p.x;
               u.y = p.y;
               u.path.shift();
-              if (!u.path.length && ["move", "advance"].includes(u.order?.type)) {
+              const ot = u.order?.type;
+              if (!u.path.length && (ot === "move" || ot === "advance")) {
                 this.walkStall?.delete(u.id);
                 return true;
               }
@@ -868,14 +1445,23 @@
             }
             let drift = u.drift, pinned = false;
             const now = this.s.time;
-            if (!drift || now - drift[2] > WALK_DRIFT_SEC + 0.5 || Math.hypot(oldX - drift[0], oldY - drift[1]) >= WALK_DRIFT_PX) u.drift = [Math.round(oldX), Math.round(oldY), Math.round(now * 100) / 100];
-            else if (now - drift[2] >= WALK_DRIFT_SEC - 1e-6) {
+            if (!drift || now - drift[2] > WALK_DRIFT_SEC + 0.5 || (oldX - drift[0]) * (oldX - drift[0]) + (oldY - drift[1]) * (oldY - drift[1]) >= WALK_DRIFT_PX * WALK_DRIFT_PX) {
+              const rx = Math.round(oldX), ry = Math.round(oldY), rt = Math.round(now * 100) / 100;
+              if (drift) {
+                drift[0] = rx;
+                drift[1] = ry;
+                drift[2] = rt;
+              } else u.drift = [rx, ry, rt];
+            } else if (now - drift[2] >= WALK_DRIFT_SEC - 1e-6) {
               pinned = true;
-              u.drift = [Math.round(u.x), Math.round(u.y), Math.round(now * 100) / 100];
+              drift[0] = Math.round(u.x);
+              drift[1] = Math.round(u.y);
+              drift[2] = Math.round(now * 100) / 100;
             }
             const stall = this.walkStall ?? (this.walkStall = /* @__PURE__ */ new Map());
-            let state = stall.get(u.id);
-            if (pinned || Math.hypot(u.x - oldX, u.y - oldY) < Math.max(0.15, step * 0.08)) {
+            let state = stall.size ? stall.get(u.id) : void 0;
+            const mdx = u.x - oldX, mdy = u.y - oldY, minM = Math.max(0.15, step * 0.08);
+            if (pinned || mdx * mdx + mdy * mdy < minM * minM) {
               if (!state) {
                 state = { x: oldX, y: oldY, time: 0, tries: 0 };
                 stall.set(u.id, state);
@@ -883,19 +1469,12 @@
               state.time += dt;
               if (pinned) state.time = Math.max(state.time, state.tries >= 3 ? 1.8 : 0.9);
               if (state.time >= 0.9 && state.tries < 3) {
-                const angle = Math.atan2(dy, dx), offsets = pinned ? WALK_SIDESTEP : WALK_OFFSETS, grid = this.getGrid(u), cols = MAP.width / cell;
+                const angle = Math.atan2(dy, dx), offsets = pinned ? WALK_SIDESTEP : WALK_OFFSETS, grid = this.getGrid(u), cols = MAP.width / cell, ug = this.unitGrid(), ur = D[u.kind].r;
                 let best = null, bestScore = Infinity;
                 for (const a of offsets) {
                   const r = cell * (1 + Math.floor(state.tries / 2)), x = Math.round((u.x + Math.cos(angle + a) * r - cell / 2) / cell) * cell + cell / 2, y = Math.round((u.y + Math.sin(angle + a) * r - cell / 2) / cell) * cell + cell / 2, gx = Math.floor(x / cell), gy = Math.floor(y / cell);
-                  if (gx < 0 || gy < 0 || gx >= cols || gy >= MAP.height / cell || grid[gy * cols + gx] || this.blocked(x, y, u) || this.s.buildings.some((b) => b.hp > 0 && distance(b, { x, y }) < D[b.kind].r + D[u.kind].r + 4)) continue;
-                  let crowded = false;
-                  for (const other of this.s.units) {
-                    if (other.id !== u.id && other.hp > 0 && !other.embarkedOn && distance(other, { x, y }) < (D[other.kind].r + D[u.kind].r) * 0.9) {
-                      crowded = true;
-                      break;
-                    }
-                  }
-                  if (crowded) continue;
+                  if (gx < 0 || gy < 0 || gx >= cols || gy >= MAP.height / cell || grid[gy * cols + gx] || this.blocked(x, y, u) || !this.buildingClear(x, y, ur + 4)) continue;
+                  if (ug.isCrowded(this.s.units, D, u.id, ur, x, y)) continue;
                   if (pinned) {
                     best = { x, y };
                     break;
@@ -972,28 +1551,15 @@
              per step and roster refresh; the query covers radius + AUTO_SCAN_SLACK, which absorbs what targets move later in the same step.
              The scan still tests live positions, so a bucket can only hide a target that jumped more than the slack within one step (it is
              picked up by the next scan). */
-          autoTargetNear(u, radius) {
+          rosterGrid() {
             const s = this.s, R = this.autoTargetRoster;
-            let B = this._targetBuckets;
-            if (!B || B.time !== s.time || B.gen !== this._rosterGen || B.n !== R.length) {
-              const cells = /* @__PURE__ */ new Map();
-              for (let i = 0; i < R.length; i++) {
-                const c = R[i], k = (Math.floor(c.x / 256) + 512) * 2048 + Math.floor(c.y / 256) + 512;
-                let a = cells.get(k);
-                if (!a) cells.set(k, a = []);
-                a.push(i);
-              }
-              B = this._targetBuckets = { time: s.time, gen: this._rosterGen, n: R.length, cells };
-            }
-            const r = radius + AUTO_SCAN_SLACK, x0 = Math.floor((u.x - r) / 256) + 512, x1 = Math.floor((u.x + r) / 256) + 512, y0 = Math.floor((u.y - r) / 256) + 512, y1 = Math.floor((u.y + r) / 256) + 512, idx = [];
-            for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-              const a = B.cells.get(x * 2048 + y);
-              if (a) for (const i of a) idx.push(i);
-            }
-            idx.sort((a, b) => a - b);
-            const out = new Array(idx.length);
-            for (let i = 0; i < idx.length; i++) out[i] = R[idx[i]];
-            return out;
+            let G = this._rosterGrid;
+            if (!G) G = this._rosterGrid = new Commands.RosterSpatialGrid(256);
+            if (G.time !== s.time || G.gen !== this._rosterGen || G.n !== R.length) G.rebuild(R, MAP.width, MAP.height, s.time, this._rosterGen);
+            return G;
+          }
+          autoTargetNear(u, radius) {
+            return this.rosterGrid().querySorted(this.autoTargetRoster, u.x, u.y, radius + AUTO_SCAN_SLACK);
           }
           acquireAutoTarget(u) {
             const s = this.s;
@@ -1028,28 +1594,7 @@
             state.scanAt = s.time + this.slotDelay(u.id, 0.35) - 1e-6;
             need();
             if (s.time - this.autoTargetRosterAt >= 0.3) this.refreshAutoTargetRoster();
-            let best = null, bestPriority = Infinity, bestDistance = radius2;
-            for (const candidate of this.autoTargetNear(u, radius)) {
-              if (candidate.id === u.id || candidate.team === u.team || candidate.hp <= 0 || candidate.embarkedOn) continue;
-              const dx = candidate.x - u.x, dy = candidate.y - u.y, gap2 = dx * dx + dy * dy;
-              if (gap2 > radius2) continue;
-              if (this.canTarget && !this.canTarget(u, candidate)) continue;
-              if (candidate.id === state.ignoredId) {
-                const a = state.ignoredAnchor;
-                if (a) {
-                  const ax = candidate.x - a.x, ay = candidate.y - a.y;
-                  if (ax * ax + ay * ay > radius2 * 0.8) continue;
-                }
-                state.ignoredId = null;
-                state.ignoredAnchor = null;
-              }
-              if (!this.autoTargetReachable(u, candidate)) continue;
-              const priority = this.autoTargetPriority(candidate);
-              if (priority > bestPriority || priority === bestPriority && gap2 >= bestDistance) continue;
-              best = candidate;
-              bestPriority = priority;
-              bestDistance = gap2;
-            }
+            const best = this.rosterGrid().findBestTarget(this.autoTargetRoster, this, u, state, radius, radius2, AUTO_SCAN_SLACK);
             if (best) {
               state.targetId = best.id;
               state.anchor = { x: u.x, y: u.y };
@@ -1193,7 +1738,7 @@
                 }
               }
               if (D[b.kind].damage && !b.cool) {
-                const range = this.stat(b, "range"), enemy = this.nearest(b, s.units.filter((u) => u.team !== b.team && u.hp > 0 && !u.embarkedOn && distance(b, u) < range && (!this.canTarget || this.canTarget(b, u))));
+                const range = this.stat(b, "range"), enemy = this.unitGrid().nearestUnit(s.units, b.x, b.y, range, (u) => u.team !== b.team && (!this.canTarget || this.canTarget(b, u)), 0);
                 if (enemy && distance(b, enemy) < range) this.strike(b, enemy);
               }
             }
@@ -1209,7 +1754,7 @@
               u.combatTarget = null;
               u.working = false;
               let o = u.order, target = o?.id ? this.byId(o.id) : null;
-              const mobileCombatant = d.damage > 0 && !this.building(u) && u.kind !== "villager" && u.kind !== "engineer";
+              const mobileCombatant = d.damage > 0 && !d.building && u.kind !== "villager" && u.kind !== "engineer";
               if (o?.type === "move") {
                 u.combatTarget = null;
                 if (this.walk(u, o, 38, dt)) {
@@ -1218,7 +1763,7 @@
                 }
                 continue;
               }
-              if (this.gatherTick?.(u, target, dt)) continue;
+              if ((u.kind === "villager" || u.kind === "ant") && this.gatherTick?.(u, target, dt)) continue;
               if (o?.type === "gather") {
                 if (!target || target.amount <= 0) {
                   target = this.nearest(u, this.resources().filter((n) => n.amount > 0 && (n.resource || n.kind) === o.resource && (!D[n.kind]?.building || n.team === u.team) && (!this.canGather || this.canGather(u, n))));
@@ -1241,7 +1786,7 @@
                 }
                 continue;
               }
-              if (this.repairTick?.(u, target, dt)) continue;
+              if (o?.type === "repair" && this.repairTick?.(u, target, dt)) continue;
               if (o?.type === "build") {
                 if (!target || target.hp <= 0 || target.complete) {
                   u.order = null;
@@ -1300,7 +1845,7 @@
               if (target && o?.type === "attack" && target.team !== u.team && (!this.canTarget || this.canTarget(u, target))) {
                 this.autoTargets.delete(u);
                 enemy = target;
-              } else if ((!o || ["advance", "move", "hold"].includes(o.type)) && mobileCombatant && (u.disengageUntil || 0) < s.time) {
+              } else if ((!o || o.type === "advance" || o.type === "move" || o.type === "hold") && mobileCombatant && (u.disengageUntil || 0) < s.time) {
                 enemy = this.acquireAutoTarget(u);
               } else this.autoTargets.delete(u);
               if (enemy) {
@@ -1325,19 +1870,27 @@
             if (perf) perf.collision?.(performance.now() - collisionStart, collisionPairs, s.units.length * (s.units.length - 1) / 2);
           }
           sysDeaths(dt, c) {
-            const s = this.s;
-            for (const u of s.units.filter((u2) => u2.hp <= 0)) {
+            const s = this.s, us = s.units, bs = s.buildings;
+            for (let i = 0; i < us.length; i++) {
+              const u = us[i];
+              if (u.hp > 0) continue;
               this.pathFailures?.delete(u.id);
               this.pathGoals?.delete(u.id);
+              this._goalTuple?.delete(u.id);
               this.fx("death", { x: u.x, y: u.y, kind: u.kind, team: u.team, facing: u.facing || 1, viewDirection: u.viewDirection, lookAngle: u.lookAngle }, 6);
               this.emit("sound", { kind: u.kind === "cannon" ? "cannon" : "death", x: u.x, y: u.y });
             }
-            const dead = s.buildings.filter((b) => b.hp <= 0);
-            if (dead.length) this.grid = null;
-            for (const b of dead) {
+            let anyDeadB = false;
+            for (let i = 0; i < bs.length; i++) {
+              const b = bs[i];
+              if (b.hp > 0) continue;
+              if (!anyDeadB) {
+                anyDeadB = true;
+                this.grid = null;
+              }
               this.fx("collapse", { x: b.x, y: b.y, kind: b.kind, team: b.team }, 12);
               this.emit("sound", { kind: "collapse", x: b.x, y: b.y });
-              if (b.kind === "town" && !s.buildings.some((o) => o !== b && o.team === b.team && o.kind === "town" && o.complete && o.hp > 0)) {
+              if (b.kind === "town" && !bs.some((o) => o !== b && o.team === b.team && o.kind === "town" && o.complete && o.hp > 0)) {
                 if (this.townDestroyed) this.townDestroyed(b);
                 else {
                   s.ended = true;
@@ -1348,12 +1901,28 @@
             }
           }
           sysCleanup(dt, c) {
-            const s = this.s;
-            s.units = s.units.filter((u) => u.hp > 0);
-            s.buildings = s.buildings.filter((b) => b.hp > 0);
-            s.nodes = s.nodes.filter((n) => n.amount > 0);
-            for (const fx of s.effects) fx.life -= dt;
-            s.effects = s.effects.filter((f) => f.life > 0);
+            const s = this.s, us = s.units, bs = s.buildings, ns = s.nodes, fx = s.effects;
+            let du = false, db = false, dn = false, df = false;
+            for (let i = 0; i < us.length; i++) if (us[i].hp <= 0) {
+              du = true;
+              break;
+            }
+            if (du) s.units = us.filter((u) => u.hp > 0);
+            for (let i = 0; i < bs.length; i++) if (bs[i].hp <= 0) {
+              db = true;
+              break;
+            }
+            if (db) s.buildings = bs.filter((b) => b.hp > 0);
+            for (let i = 0; i < ns.length; i++) if (ns[i].amount <= 0) {
+              dn = true;
+              break;
+            }
+            if (dn) s.nodes = ns.filter((n) => n.amount > 0);
+            for (let i = 0; i < fx.length; i++) {
+              fx[i].life -= dt;
+              if (fx[i].life <= 0) df = true;
+            }
+            if (df) s.effects = fx.filter((f) => f.life > 0);
           }
           sysAITurns(dt, c) {
             const s = this.s;
@@ -1930,29 +2499,44 @@
           sysEmpiresPre(dt, c) {
             if (this.s.ended) return K2.SKIP;
             c.beforeBuildings = this.s.buildings.length;
-            c.transports = this.s.units.filter((u) => u.kind === "transport").map((u) => u.id);
+            let tr = null;
+            const us = this.s.units;
+            for (let i = 0; i < us.length; i++) if (us[i].kind === "transport") {
+              if (!tr) tr = [];
+              tr.push(us[i].id);
+            }
+            c.transports = tr;
           }
           sysEmpires(dt, c) {
-            const beforeBuildings = c.beforeBuildings, transports = c.transports;
-            if (beforeBuildings !== this.s.buildings.length) this.seaGrid = null;
-            for (const u of this.s.units.filter((u2) => u2.embarkedOn)) {
+            const beforeBuildings = c.beforeBuildings, transports = c.transports, us = this.s.units, bs = this.s.buildings;
+            if (beforeBuildings !== bs.length) this.seaGrid = null;
+            let anyDead = false;
+            for (let i = 0; i < us.length; i++) {
+              const u = us[i];
+              if (!u.embarkedOn) continue;
               const ship = this.byId(u.embarkedOn);
               if (ship) {
                 u.x = ship.x;
                 u.y = ship.y;
               } else {
                 u.hp = 0;
+                anyDead = true;
                 this.fx("death", { x: u.x, y: u.y, kind: u.kind, team: u.team, facing: 1 }, 4);
               }
             }
-            this.s.units = this.s.units.filter((u) => u.hp > 0);
-            if (transports.some((id) => !this.byId(id))) this.emit("cargoLost");
-            for (const b of this.s.buildings) {
+            if (anyDead) this.s.units = us.filter((u) => u.hp > 0);
+            if (transports && transports.some((id) => !this.byId(id))) this.emit("cargoLost");
+            for (let i = 0; i < bs.length; i++) {
+              const b = bs[i];
               if (!b.complete) continue;
               if (b.kind === "quarry") b.amount = Math.min(12e3, b.amount + dt * 0.3);
               if (b.kind === "bath") {
                 this.s.resources[b.team].gold += dt * 0.35;
-                for (const u of this.s.units) if (u.team === b.team && !u.embarkedOn && u.hp < u.maxhp && !u.combatTarget && u.order?.type !== "attack" && dist(b, u) < 170) u.hp = Math.min(u.maxhp, u.hp + dt * 2);
+                const us2 = this.s.units;
+                for (let j = 0; j < us2.length; j++) {
+                  const u = us2[j];
+                  if (u.team === b.team && !u.embarkedOn && u.hp < u.maxhp && !u.combatTarget && u.order?.type !== "attack" && dist(b, u) < 170) u.hp = Math.min(u.maxhp, u.hp + dt * 2);
+                }
               }
             }
           }
@@ -2869,13 +3453,25 @@
           /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
           sysDynastiesPre(dt, c) {
             if (this.s.ended) return K2.SKIP;
-            c.heroes = this.s.units.filter((u) => D[u.kind].hero).map((u) => ({ id: u.id, team: u.team }));
+            let heroes = null;
+            const us = this.s.units;
+            for (let i = 0; i < us.length; i++) {
+              const u = us[i];
+              if (D[u.kind].hero) {
+                if (!heroes) heroes = [];
+                heroes.push({ id: u.id, team: u.team });
+              }
+            }
+            c.heroes = heroes;
             this.s.raidTimer = 0;
           }
           sysHeroRespawn(dt, c) {
             const heroes = c.heroes;
             const s = this.s;
-            for (const h of heroes) if (!this.byId(h.id)) s.heroRespawn[h.team] = s.time + (this.heroRespawnDelay?.() ?? 180);
+            if (heroes) for (let i = 0; i < heroes.length; i++) {
+              const h = heroes[i];
+              if (!this.byId(h.id)) s.heroRespawn[h.team] = s.time + (this.heroRespawnDelay?.() ?? 180);
+            }
             if (s.ended) return;
           }
           sysAIRaids(dt, c) {
@@ -2889,7 +3485,14 @@
           sysDynasties(dt, c) {
             const s = this.s;
             if (s.ended) return;
-            for (const u of s.units) {
+            const us = s.units, tech = s.tech;
+            let anyMed = false;
+            for (let t = 0; t < tech.length; t++) if (tech[t]?.fieldmedicine) {
+              anyMed = true;
+              break;
+            }
+            for (let i = 0; i < us.length; i++) {
+              const u = us[i];
               if (u.embarkedOn) continue;
               if (u.kind === "engineer") {
                 if (u.order?.type === "build" && u.working) {
@@ -2901,7 +3504,7 @@
                   if (b) b.hp = Math.min(b.maxhp, b.hp + dt * 9);
                 }
               }
-              if (s.tech[u.team].fieldmedicine && !this.sea(u) && s.time - (u.lastHurtAt ?? -10) > 5 && !u.combatTarget && (u.disengageUntil || 0) < s.time && u.order?.type !== "attack") u.hp = Math.min(u.maxhp, u.hp + dt * this.fieldRegen(u.team));
+              if (anyMed && tech[u.team]?.fieldmedicine && D[u.kind].domain !== "sea" && s.time - (u.lastHurtAt ?? -10) > 5 && !u.combatTarget && (u.disengageUntil || 0) < s.time && u.order?.type !== "attack") u.hp = Math.min(u.maxhp, u.hp + dt * this.fieldRegen(u.team));
               if (D[u.kind].hero && u.team > 0 && !s.humanTeams?.includes(u.team) && pAllowsHero(this.profile(u.team)) && !this.skillError(u)) this.aiScope(() => this.skill(u));
             }
             for (let t = 0; t < s.nations.length; t++) {
@@ -2971,6 +3574,10 @@
           M.bridges = [w.height * 0.24, w.height * 0.52, w.height * 0.72];
         }
         const inside = (p, e) => ((p.x - e.x) / e.rx) ** 2 + ((p.y - e.y) / e.ry) ** 2 < 1;
+        const insideXY = (x, y, e) => {
+          const dx = (x - e.x) / e.rx, dy = (y - e.y) / e.ry;
+          return dx * dx + dy * dy < 1;
+        };
         function playable(w, x, y) {
           if (w.style === "coast" && w.geography >= 2 && onIslandShape(w, x, y)) return true;
           return edgePlayable(w, x, y);
@@ -2999,12 +3606,17 @@
         }
         function island(w, x, y) {
           if (w.style !== "coast") return false;
-          for (const e of islandShapes(w)) if (e.kind !== "channel" && inside({ x, y }, e)) return true;
+          const list = islandShapes(w);
+          for (let i = 0; i < list.length; i++) {
+            const e = list[i];
+            if (e.kind !== "channel" && insideXY(x, y, e)) return true;
+          }
           return false;
         }
         function onIslandShape(w, x, y) {
           if (w.style !== "coast") return false;
-          for (const e of islandShapes(w)) if (inside({ x, y }, e)) return true;
+          const list = islandShapes(w);
+          for (let i = 0; i < list.length; i++) if (insideXY(x, y, list[i])) return true;
           return false;
         }
         function riverCenter(w, y) {
@@ -3014,15 +3626,21 @@
           return w.geography >= 2 ? Math.max(150, w.width * 0.021) : 65;
         }
         function bridge(w, x, y, padding = 0) {
-          return ["coast", "river"].includes(w.style) && [0.24, 0.52, 0.72].some((f) => Math.abs(y - w.height * f) < 52 + padding && Math.abs(x - riverCenter(w, w.height * f)) < riverWidth(w) + 80 + padding);
+          if (w.style !== "coast" && w.style !== "river") return false;
+          const rw = riverWidth(w) + 80 + padding, hy = 52 + padding;
+          for (let i = 0; i < 3; i++) {
+            const fy = w.height * (i === 0 ? 0.24 : i === 1 ? 0.52 : 0.72);
+            if (Math.abs(y - fy) < hy && Math.abs(x - riverCenter(w, fy)) < rw) return true;
+          }
+          return false;
         }
         function river(w, x, y) {
           if (w.geography >= 2) {
-            if (!["coast", "river"].includes(w.style)) return false;
+            if (w.style !== "coast" && w.style !== "river") return false;
             return Math.abs(x - riverCenter(w, y)) < riverWidth(w);
           }
-          if (!["coast", "river"].includes(w.style)) return false;
-          if (M.bridges.some((b) => Math.abs(y - b) < 65)) return false;
+          if (w.style !== "coast" && w.style !== "river") return false;
+          for (let i = 0; i < M.bridges.length; i++) if (Math.abs(y - M.bridges[i]) < 65) return false;
           const cx = w.width / 2 + Math.sin(y / w.height * Math.PI * 4) * 100;
           const main = Math.abs(x - cx) < 65;
           const branch = w.style === "river" && Math.abs(x - (w.width * 0.69 - Math.sin(y / 430) * 85)) < 48 && y > w.height * 0.55;
@@ -3039,14 +3657,23 @@
             if (dry.has(Math.floor(y / 48) * Math.ceil(w.width / 48) + Math.floor(x / 48))) return false;
           }
           if (!playable(w, x, y)) return false;
-          if (dist({ x, y }, w.objective || w.center) < (w.objective?.terrain === "island" ? 180 : 300) || w.geography < 2 && dist({ x, y }, w.center) < 345 || w.starts.some((p) => dist(p, { x, y }) < 610)) return false;
+          const obj = w.objective || w.center, odx = x - obj.x, ody = y - obj.y, or = w.objective?.terrain === "island" ? 180 : 300;
+          if (odx * odx + ody * ody < or * or) return false;
+          if (w.geography < 2) {
+            const cdx = x - w.center.x, cdy = y - w.center.y;
+            if (cdx * cdx + cdy * cdy < 345 * 345) return false;
+          }
+          for (let i = 0; i < w.starts.length; i++) {
+            const p = w.starts[i], sdx = x - p.x, sdy = y - p.y;
+            if (sdx * sdx + sdy * sdy < 610 * 610) return false;
+          }
           if (w.layout === "straits") {
-            const nx = x / w.width, ny = y / w.height;
-            const channel = inside({ x, y }, { x: w.width * 0.5, y: w.height * (0.69 + 0.015 * Math.cos(nx * Math.PI * 6)), rx: w.width * 0.36, ry: w.height * (w.geography >= 2 ? 0.135 : 0.105) });
-            if (channel) return !onIslandShape(w, x, y);
+            const nx = x / w.width, cy = w.height * (0.69 + 0.015 * Math.cos(nx * Math.PI * 6)), rx = w.width * 0.36, ry = w.height * (w.geography >= 2 ? 0.135 : 0.105), dx = (x - w.width * 0.5) / rx, dy = (y - cy) / ry;
+            if (dx * dx + dy * dy < 1) return !onIslandShape(w, x, y);
           }
           if (w.geography < 2 && w.layout === "delta" && Math.abs(x - w.width * 0.5) < w.width * 0.27 && y > w.height * 0.6 && y < w.height * 0.84 && !M.bridges.some((b) => Math.abs(y - b) < 95) && Math.abs(x - (w.width * 0.5 + Math.sin(y / w.height * 12) * w.width * 0.17)) < 85) return true;
-          return w.lakes.some((l) => inside({ x, y }, l)) || river(w, x, y) || w.style === "coast" && y > coast(w, x) && !island(w, x, y);
+          for (let i = 0; i < w.lakes.length; i++) if (insideXY(x, y, w.lakes[i])) return true;
+          return river(w, x, y) || w.style === "coast" && y > coast(w, x) && !island(w, x, y);
         }
         function carrierWaterClear(w, x, y) {
           const r = 180, d = r * 0.70710678;
@@ -3085,8 +3712,17 @@
           dryMasks.set(w, new Set(w.dryCells));
         }
         function rocky(w, x, y) {
-          if (dist({ x, y }, w.objective || w.center) < 340 || dist({ x, y }, w.center) < 390 || w.starts.some((p) => dist(p, { x, y }) < 650)) return false;
-          return w.cliffs.some((c) => inside({ x, y }, c));
+          if (!w.cliffs.length) return false;
+          const obj = w.objective || w.center, odx = x - obj.x, ody = y - obj.y;
+          if (odx * odx + ody * ody < 340 * 340) return false;
+          const cdx = x - w.center.x, cdy = y - w.center.y;
+          if (cdx * cdx + cdy * cdy < 390 * 390) return false;
+          for (let i = 0; i < w.starts.length; i++) {
+            const p = w.starts[i], sdx = x - p.x, sdy = y - p.y;
+            if (sdx * sdx + sdy * sdy < 650 * 650) return false;
+          }
+          for (let i = 0; i < w.cliffs.length; i++) if (insideXY(x, y, w.cliffs[i])) return true;
+          return false;
         }
         K2.colors.push("#e7cc77");
         Object.assign(D, {
@@ -3378,34 +4014,71 @@
             const f = this.fog, n = s.nations.length, on = (t) => !only || only.includes(t);
             if (!only || only.includes(0)) f.revision = (f.revision || 0) + 1;
             for (let t = 0; t < n; t++) if (on(t)) f.visible[t].fill(0);
-            const allies = [];
-            for (const e of [...s.units, ...s.buildings]) {
-              if (e.team < 0 || e.hp <= 0 || e.embarkedOn) continue;
-              const r = this.sight(e), team = e.team;
-              allies.length = 0;
-              for (let t = 0; t < n; t++) if (on(t) && this.allied(t, team)) allies.push(f.visible[t]);
-              if (only && !allies.length) continue;
-              for (let y = Math.max(0, Math.floor((e.y - r) / 96)); y <= Math.min(rows - 1, Math.floor((e.y + r) / 96)); y++) for (let x = Math.max(0, Math.floor((e.x - r) / 96)); x <= Math.min(cols - 1, Math.floor((e.x + r) / 96)); x++) if (!(allies.length && allies.every((v) => v[y * cols + x])) && Math.hypot(x * 96 + 48 - e.x, y * 96 + 48 - e.y) <= r && !this.sightBlocked(e, { x: x * 96 + 48, y: y * 96 + 48 })) {
-                for (let t = 0; t < n; t++) if (on(t) && this.allied(t, team)) {
-                  f.visible[t][y * cols + x] = 1;
-                  f.explored[t][y * cols + x] = 1;
+            const hasCliffs = w.cliffs.length > 0, vis = f.visible, exp = f.explored, allies = [];
+            const reveal = (list) => {
+              for (let i = 0; i < list.length; i++) {
+                const e = list[i];
+                if (e.team < 0 || e.hp <= 0 || e.embarkedOn) continue;
+                const team = e.team;
+                allies.length = 0;
+                for (let t = 0; t < n; t++) if (on(t) && this.allied(t, team)) allies.push(t);
+                if (!allies.length) continue;
+                const r = this.sight(e), r2 = r * r, ex = e.x, ey = e.y, y0 = Math.max(0, Math.floor((ey - r) / 96)), y1 = Math.min(rows - 1, Math.floor((ey + r) / 96)), x0 = Math.max(0, Math.floor((ex - r) / 96)), x1 = Math.min(cols - 1, Math.floor((ex + r) / 96)), ac = allies.length;
+                const checkSight = hasCliffs && !(this.air && this.air(e));
+                for (let y = y0; y <= y1; y++) {
+                  const cy = y * 96 + 48, dy = cy - ey, dy2 = dy * dy, rowOff = y * cols;
+                  for (let x = x0; x <= x1; x++) {
+                    const idx = rowOff + x;
+                    let allSet = true;
+                    for (let k = 0; k < ac; k++) if (!vis[allies[k]][idx]) {
+                      allSet = false;
+                      break;
+                    }
+                    if (allSet) continue;
+                    const cx = x * 96 + 48, dx = cx - ex;
+                    if (dx * dx + dy2 > r2) continue;
+                    if (checkSight && this.sightBlockedXY(ex, ey, cx, cy)) continue;
+                    for (let k = 0; k < ac; k++) {
+                      const t = allies[k];
+                      vis[t][idx] = 1;
+                      exp[t][idx] = 1;
+                    }
+                  }
                 }
               }
-            }
-            for (let t = 0; t < s.nations.length; t++) {
+            };
+            reveal(s.units);
+            reveal(s.buildings);
+            for (let t = 0; t < n; t++) {
               if (!on(t)) continue;
               const memory = f.memory[t];
-              for (const e of [...s.nodes, ...s.buildings]) if (this.canSee(t, e)) memory[e.id] = { ...e, queue: [], remembered: true, path: [] };
-              for (const [id, e] of Object.entries(memory)) if (this.canSee(t, e) && !this.byId(Number(id))) delete memory[id];
+              for (let i = 0; i < s.nodes.length; i++) {
+                const e = s.nodes[i];
+                if (this.canSee(t, e)) {
+                  const prev = memory[e.id];
+                  if (!prev || prev.amount !== e.amount || prev.x !== e.x || prev.y !== e.y || prev.carcass !== e.carcass || prev.huntProgress !== e.huntProgress) memory[e.id] = { ...e, queue: [], remembered: true, path: [] };
+                }
+              }
+              for (let i = 0; i < s.buildings.length; i++) {
+                const e = s.buildings[i];
+                if (this.canSee(t, e)) memory[e.id] = { ...e, queue: [], remembered: true, path: [] };
+              }
+              for (const id in memory) if (this.canSee(t, memory[id]) && !this.byId(Number(id))) delete memory[id];
             }
             if (perf) perf.fog?.(performance.now() - fogStart);
           }
+          sightBlockedXY(ax, ay, bx, by) {
+            const cliffs = this.world.cliffs;
+            for (let i = 0; i < cliffs.length; i++) {
+              const c = cliffs[i];
+              if (insideXY(ax, ay, c) || insideXY(bx, by, c)) continue;
+              const x = (ax - c.x) / c.rx, y = (ay - c.y) / c.ry, dx = (bx - ax) / c.rx, dy = (by - ay) / c.ry, t = Math.max(0, Math.min(1, -(x * dx + y * dy) / (dx * dx + dy * dy || 1))), px = x + t * dx, py = y + t * dy;
+              if (px * px + py * py < 0.9) return true;
+            }
+            return false;
+          }
           sightBlocked(a, b) {
-            return this.world.cliffs.some((c) => {
-              if (inside(a, c) || inside(b, c)) return false;
-              const x = (a.x - c.x) / c.rx, y = (a.y - c.y) / c.ry, dx = (b.x - a.x) / c.rx, dy = (b.y - a.y) / c.ry, t = Math.max(0, Math.min(1, -(x * dx + y * dy) / (dx * dx + dy * dy || 1)));
-              return (x + t * dx) ** 2 + (y + t * dy) ** 2 < 0.9;
-            });
+            return this.sightBlockedXY(a.x, a.y, b.x, b.y);
           }
           canSee(team, p) {
             if (!this.world || !this.s.fogEnabled || !this.fog) return true;
@@ -3419,9 +4092,34 @@
             return !!this.fog.explored[team]?.[Math.floor(p.y / 96) * this.fog.cols + Math.floor(p.x / 96)];
           }
           view(team = 0) {
-            if (!this.s.fogEnabled) return { units: this.s.units, buildings: this.s.buildings, nodes: this.s.nodes };
-            const memory = Object.values(this.fog.memory[team]), known = memory.filter((e) => !this.canSee(team, e));
-            return { units: this.s.units.filter((e) => this.canSee(team, e)), buildings: [...this.s.buildings.filter((e) => this.canSee(team, e)), ...known.filter((e) => D[e.kind]?.building)], nodes: [...this.s.nodes.filter((e) => this.canSee(team, e)), ...known.filter((e) => !D[e.kind]?.building)] };
+            const s = this.s;
+            if (!s.fogEnabled) return { units: s.units, buildings: s.buildings, nodes: s.nodes };
+            const f = this.fog, vis = f && team >= 0 ? f.visible[team] : null, cols = f ? f.cols : 0, units = [], buildings = [], nodes = [];
+            const see = (e) => {
+              if (!vis) return this.canSee(team, e);
+              if (e.team === team || e.team >= 0 && this.allied(team, e.team)) return true;
+              return !!vis[Math.floor(e.y / 96) * cols + Math.floor(e.x / 96)];
+            };
+            for (let i = 0; i < s.units.length; i++) {
+              const e = s.units[i];
+              if (see(e)) units.push(e);
+            }
+            for (let i = 0; i < s.buildings.length; i++) {
+              const e = s.buildings[i];
+              if (see(e)) buildings.push(e);
+            }
+            for (let i = 0; i < s.nodes.length; i++) {
+              const e = s.nodes[i];
+              if (see(e)) nodes.push(e);
+            }
+            const mem = f.memory[team];
+            for (const id in mem) {
+              const e = mem[id];
+              if (see(e)) continue;
+              if (D[e.kind]?.building) buildings.push(e);
+              else nodes.push(e);
+            }
+            return { units, buildings, nodes };
           }
           canTarget(u, e) {
             if (!this.world) return super.canTarget(u, e);
@@ -3608,9 +4306,27 @@
             activate(this.world);
             const s = this.s;
             if (s.ended) return K2.SKIP;
-            for (const u of s.units) {
+            const obj = this.world.objective || this.world.center, ug = this.unitGrid();
+            for (let i = 0; i < s.units.length; i++) {
+              const u = s.units[i];
               if (D[u.kind].monster) {
-                const enemy = this.nearest(u, s.units.filter((e) => e.team >= 0 && e.hp > 0 && !e.embarkedOn && dist(e, this.world.objective || this.world.center) < 610));
+                const cs = ug.cellSize, x0 = Math.max(0, Math.floor((obj.x - 634) / cs) + 1), x1 = Math.min(ug.cols - 1, Math.floor((obj.x + 634) / cs) + 1), y0 = Math.max(0, Math.floor((obj.y - 634) / cs) + 1), y1 = Math.min(ug.rows - 1, Math.floor((obj.y + 634) / cs) + 1);
+                let enemy = null, bestD = Infinity, bestIdx = Infinity;
+                for (let gy = y0; gy <= y1; gy++) {
+                  const off = gy * ug.cols;
+                  for (let gx = x0; gx <= x1; gx++) for (let j = ug.head[off + gx]; j !== -1; j = ug.next[j]) {
+                    const e = s.units[j];
+                    if (!e || e.team < 0 || e.hp <= 0 || e.embarkedOn) continue;
+                    const ox = e.x - obj.x, oy = e.y - obj.y;
+                    if (ox * ox + oy * oy >= 610 * 610) continue;
+                    const d = dist(u, e);
+                    if (d < bestD || d === bestD && j < bestIdx) {
+                      bestD = d;
+                      bestIdx = j;
+                      enemy = e;
+                    }
+                  }
+                }
                 if (enemy) this.order([u], { type: "attack", id: enemy.id });
                 else {
                   if (dist(u, u.anchor) > 45) this.order([u], { type: "move", ...u.anchor });
@@ -3628,22 +4344,32 @@
             if (c.worldsOff) return;
             const s = this.s;
             if (s.ended) return;
-            for (const u of s.units) if (D[u.kind].hero) u.mana = Math.min(this.s.loot[u.team]?.chosen === "book" ? 100 : 80, (u.mana ?? 80) + dt * 0.7);
-            for (const b of s.breaths.filter((b2) => b2.at <= s.time)) {
-              const source = this.byId(b.source);
-              if (!source) continue;
-              const targets = s.units.filter((e) => e.team >= 0 && !e.embarkedOn && dist(e, b) < b.radius).sort((a, c2) => dist(a, b) - dist(c2, b)).slice(0, 8);
-              for (const e of targets) this.damage(e, b.damage * (s.loot[e.team]?.chosen === "armor" && D[e.kind].hero ? 0.8 : 1), source);
-              source.guardianFireUntil = s.time + 1;
-              source.guardianAction = "fire";
-              source.guardianActionAt = s.time;
-              source.aimX = b.x;
-              source.aimY = b.y;
-              source.facing = b.x >= source.x ? 1 : -1;
-              this.fx("bossFire", { source: source.id, guardian: source.kind, x: source.x, y: source.y - 55, tx: b.x, ty: b.y, size: b.radius }, 1);
-              this.emit("sound", { kind: source.kind === "kcdragon" ? "dragonFire" : "demonFire", x: source.x, y: source.y });
+            const us = s.units;
+            for (let i = 0; i < us.length; i++) {
+              const u = us[i];
+              if (D[u.kind].hero) u.mana = Math.min(s.loot[u.team]?.chosen === "book" ? 100 : 80, (u.mana ?? 80) + dt * 0.7);
             }
-            s.breaths = s.breaths.filter((b) => b.at > s.time);
+            if (s.breaths.length) {
+              let anyBreath = false;
+              for (let i = 0; i < s.breaths.length; i++) {
+                const b = s.breaths[i];
+                if (b.at > s.time) continue;
+                anyBreath = true;
+                const source = this.byId(b.source);
+                if (!source) continue;
+                const targets = us.filter((e) => e.team >= 0 && !e.embarkedOn && dist(e, b) < b.radius).sort((a, c2) => dist(a, b) - dist(c2, b)).slice(0, 8);
+                for (const e of targets) this.damage(e, b.damage * (s.loot[e.team]?.chosen === "armor" && D[e.kind].hero ? 0.8 : 1), source);
+                source.guardianFireUntil = s.time + 1;
+                source.guardianAction = "fire";
+                source.guardianActionAt = s.time;
+                source.aimX = b.x;
+                source.aimY = b.y;
+                source.facing = b.x >= source.x ? 1 : -1;
+                this.fx("bossFire", { source: source.id, guardian: source.kind, x: source.x, y: source.y - 55, tx: b.x, ty: b.y, size: b.radius }, 1);
+                this.emit("sound", { kind: source.kind === "kcdragon" ? "dragonFire" : "demonFire", x: source.x, y: source.y });
+              }
+              if (anyBreath) s.breaths = s.breaths.filter((b) => b.at > s.time);
+            }
             if (s.lair && !s.lair.cleared && !this.byId(s.lair.id)) {
               const contribution = s.lair.contribution, best = Math.max(...contribution), team = contribution.indexOf(best);
               s.lair.cleared = true;
@@ -3655,9 +4381,12 @@
               }
             }
             const home = this.townOf(0);
-            if (home && s.time > (s.lastAlert || 0) + 20 && s.units.some((u) => u.team > 0 && this.hostile(0, u.team) && !this.protection(0, u.team) && this.canSee(0, u) && dist(u, home) < 700)) {
-              s.lastAlert = s.time;
-              this.emit("attackAlert", { team: 0, x: home.x, y: home.y });
+            if (home && s.time > (s.lastAlert || 0) + 20) {
+              const threat = this.unitGrid().nearestUnit(us, home.x, home.y, 700, (u) => u.team > 0 && this.hostile(0, u.team) && !this.protection(0, u.team) && this.canSee(0, u), 0);
+              if (threat && dist(threat, home) < 700) {
+                s.lastAlert = s.time;
+                this.emit("attackAlert", { team: 0, x: home.x, y: home.y });
+              }
             }
           }
           sysFog(dt, c) {
@@ -3784,7 +4513,7 @@
         "use strict";
         let artCache;
         const artProfiles = () => artCache || (artCache = typeof module !== "undefined" && module.exports ? require_art_profiles() : root.KingdomArtProfiles);
-        const K2 = typeof module !== "undefined" && module.exports ? require_frontiers() : root.KingdomSim, Base = K2.Sim, D = K2.defs, T = K2.tech, M = K2.map, dist = K2.distance;
+        const K2 = typeof module !== "undefined" && module.exports ? require_frontiers() : root.KingdomSim, Commands = typeof module !== "undefined" && module.exports ? require_kingdom_commands() : root.KingdomCommands, Base = K2.Sim, D = K2.defs, T = K2.tech, M = K2.map, dist = K2.distance;
         const LEG_RINGS = [10, 20, 34, 52], LEG_TESTS = 24, LEG_DIRS = [[1, 0], [0.92388, 0.38268], [0.70711, 0.70711], [0.38268, 0.92388], [0, 1], [-0.38268, 0.92388], [-0.70711, 0.70711], [-0.92388, 0.38268], [-1, 0], [-0.92388, -0.38268], [-0.70711, -0.70711], [-0.38268, -0.92388], [0, -1], [0.38268, -0.92388], [0.70711, -0.70711], [0.92388, -0.38268]];
         const ENGAGE_RETRY = 1.8, GRID_REACH = 264, GRID_DELTA_MAX = 12;
         for (const map of Object.values(K2.maps)) {
@@ -3856,14 +4585,69 @@
           }
           blocked(x, y, u = null) {
             if (!this.world) return super.blocked(x, y, u);
-            const gi0 = this._gridBlockIndex, sea = this.sea(u), gt = gi0 && !this.air(u) && u?.kind !== "carrier" ? sea ? gi0.seaTerrain === void 0 ? gi0.seaTerrain = this.gridTerrain(true, u) : gi0.seaTerrain : gi0.terrain === void 0 ? gi0.terrain = this.gridTerrain(false, null) : gi0.terrain : null;
-            if (gt && x % 48 === 24 && y % 48 === 24) {
-              const v = gt.mask[(y - 24) / 48 * gt.cols + (x - 24) / 48];
-              if (v === 1) return true;
-              if (v === void 0) return this.blockedTerrain(x, y, u) || this.blockedBuildings(x, y, u);
+            const air = this.air(u), sea = this.sea(u);
+            if (!air && u?.kind !== "carrier") {
+              const gi0 = this._gridBlockIndex;
+              if (gi0 && x % 48 === 24 && y % 48 === 24) {
+                const gt = sea ? gi0.seaTerrain === void 0 ? gi0.seaTerrain = this.gridTerrain(true, u) : gi0.seaTerrain : gi0.terrain === void 0 ? gi0.terrain = this.gridTerrain(false, null) : gi0.terrain;
+                if (gt) {
+                  const v = gt.mask[(y - 24) / 48 * gt.cols + (x - 24) / 48];
+                  if (v === 1) return true;
+                  if (v === void 0) return this.blockedTerrain(x, y, u) || this.blockedBuildings(x, y, u);
+                } else if (this.blockedTerrain(x, y, u)) return true;
+              } else {
+                const fc = this.terrainClass(sea);
+                if (fc) {
+                  const cx = Math.floor(x / 48), cy = Math.floor(y / 48);
+                  if (cx >= 0 && cy >= 0 && cx < fc.cols && cy < fc.rows) {
+                    const cv = fc.cells[cy * fc.cols + cx];
+                    if (cv === 1) return true;
+                    if (cv === 2 && this.blockedTerrain(x, y, u)) return true;
+                  } else if (this.blockedTerrain(x, y, u)) return true;
+                } else if (this.blockedTerrain(x, y, u)) return true;
+              }
             } else if (this.blockedTerrain(x, y, u)) return true;
-            if (this.air(u)) return false;
+            if (air) return false;
             return this.blockedBuildings(x, y, u);
+          }
+          /* P5-1: exact 48 px terrain cell classifier (0 = interior free, 1 = interior blocked, 2 = boundary -> exact blockedTerrain).
+             Every world terrain feature (river >= 65, bridge >= 52, cliffs/lakes/islands >= 100) is wider than one 48 px cell, and
+             dryCells are 48 px cells themselves; checking all 9 center cells + 4 corners guarantees 100% agreement with blockedTerrain. */
+          terrainClass(sea) {
+            const w = this.world;
+            if (!w || !(this._ticks > 0)) return null;
+            const key = sea ? "_terrainFastSea" : "_terrainFastLand";
+            let c = this[key];
+            const lakesLen = w.lakes?.length || 0, cliffsLen = w.cliffs?.length || 0, dryLen = w.dryCells?.length || 0;
+            if (c && c.w === w && c.lakesLen === lakesLen && c.cliffs === w.cliffs && c.cliffsLen === cliffsLen && c.dry === w.dryCells && c.dryLen === dryLen && c.obj === w.objective) return c;
+            const sig = this.terrainSig(w), cols = Math.ceil(w.width / 48), rows = Math.ceil(w.height / 48), probe = sea ? { kind: "fishingboat", team: -2 } : null, prev = sea ? this._seaTerrain : this._landTerrain, base = prev && prev.w === w && prev.sig === sig && prev.cliffs === w.cliffs && prev.dry === w.dryCells && prev.objective === w.objective ? prev.mask : new Uint8Array(cols * rows);
+            if (base !== prev?.mask) {
+              for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) base[y * cols + x] = this.blockedTerrain(x * 48 + 24, y * 48 + 24, probe) ? 1 : 0;
+              this[sea ? "_seaTerrain" : "_landTerrain"] = { w, sig, cliffs: w.cliffs, dry: w.dryCells, objective: w.objective, cols, mask: base };
+            }
+            const dry = dryLen ? new Set(w.dryCells) : null, cells = new Uint8Array(cols * rows);
+            for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+              const i = y * cols + x;
+              if (x === 0 || y === 0 || x === cols - 1 || y === rows - 1) {
+                cells[i] = 2;
+                continue;
+              }
+              const v = base[i];
+              let same = true;
+              for (let dy = -1; dy <= 1 && same; dy++) for (let dx = -1; dx <= 1; dx++) {
+                const j = (y + dy) * cols + (x + dx);
+                if (base[j] !== v || dry && dry.has(j)) {
+                  same = false;
+                  break;
+                }
+              }
+              if (same) {
+                const x0 = x * 48, y0 = y * 48;
+                if ((this.blockedTerrain(x0, y0, probe) ? 1 : 0) !== v || (this.blockedTerrain(x0 + 47.999, y0, probe) ? 1 : 0) !== v || (this.blockedTerrain(x0, y0 + 47.999, probe) ? 1 : 0) !== v || (this.blockedTerrain(x0 + 47.999, y0 + 47.999, probe) ? 1 : 0) !== v) same = false;
+              }
+              cells[i] = same ? v : 2;
+            }
+            return this[key] = { w, lakesLen, cliffs: w.cliffs, cliffsLen, dry: w.dryCells, dryLen, obj: w.objective, cols, rows, cells };
           }
           /* v44: the terrain mask is worth computing from the second grid build of a world on this instance (a server poll hydrates a fresh sim and usually reuses cached grids) */
           gridTerrain(sea, u) {
@@ -3875,7 +4659,7 @@
           }
           /* v44: static land terrain at 48 px cell centres, cached per world (worlds are only edited while they are generated; the signature catches those edits) */
           terrainSig(w) {
-            return [w.width, w.height, w.style, w.layout, w.geography, w.lakes?.length, w.cliffs, w.cliffs?.length, w.dryCells, w.dryCells?.length, w.objective, w.starts?.length].map(String).join("|") + "|" + (w.cliffs || []).length;
+            return [w.width, w.height, w.style, w.layout, w.geography, w.lakes?.length, w.cliffs?.length, w.dryCells?.length, w.starts?.length].join("|");
           }
           terrainMask(sea = false, probe = null) {
             const w = this.world, sig = this.terrainSig(w);
@@ -3915,33 +4699,35 @@
             if (this.air(u)) return false;
             return !!(this.sea(u) ? !K2.worldWater(this.world, x, y) || u?.kind === "carrier" && !K2.carrierWaterClear?.(this.world, x, y) || K2.worldBridge?.(this.world, x, y, 36) : K2.worldWater(this.world, x, y) && !K2.worldBridge?.(this.world, x, y) || K2.worldRocky(this.world, x, y));
           }
-          blockedBuildings(x, y, u) {
-            const P0 = artProfiles(), bounds = this._blockBounds?.P === P0 ? this._blockBounds : this._blockBounds = { P: P0, m: /* @__PURE__ */ new Map() };
-            const gi = this._gridBlockIndex;
-            if (gi && !gi.cells && gi.b === this.s.buildings) {
-              const cells = gi.cells = /* @__PURE__ */ new Map();
-              for (const b of gi.b) {
-                const k = D[b.kind], kw = P0?.sizes[b.kind]?.[0] || k.r * 2, bb = Math.max(57, k.r + 18, kw * 0.4 + 18) + 1;
-                for (let cy = Math.floor((b.y - bb) / 192); cy <= Math.floor((b.y + bb) / 192); cy++) for (let cx = Math.floor((b.x - bb) / 192); cx <= Math.floor((b.x + bb) / 192); cx++) {
-                  const key = cy * 4096 + cx;
-                  let c = cells.get(key);
-                  if (!c) cells.set(key, c = []);
-                  c.push(b);
-                }
-              }
+          buildingGrid() {
+            const bs = this.s.buildings, g = this._bldGrid;
+            if (g && g.ref === bs && g.len === bs.length && g.cells) return g;
+            const P0 = artProfiles();
+            const ng = g || (this._bldGrid = new Commands.BuildingSpatialGrid(192));
+            return ng.ensure(bs, D, P0, this.world?.width || M.width, this.world?.height || M.height);
+          }
+          buildingClear(x, y, pad) {
+            const g = this.buildingGrid(), list = g.at(x, y);
+            if (!list) return true;
+            for (let i = 0; i < list.length; i++) {
+              const b = list[i];
+              if (b.hp <= 0) continue;
+              const dx = b.x - x, dy = b.y - y, lim = D[b.kind].r + pad;
+              if (dx * dx + dy * dy < lim * lim) return false;
             }
-            const list = gi?.cells && gi.b === this.s.buildings && gi.n === gi.b.length ? gi.cells.get(Math.floor(y / 192) * 4096 + Math.floor(x / 192)) || [] : this.s.buildings;
-            return list.some((b) => {
-              if (b.hp <= 0) return false;
-              let bb = bounds.m.get(b.kind);
-              if (bb === void 0) {
-                const k = D[b.kind], kw = P0?.sizes[b.kind]?.[0] || k.r * 2;
-                bb = Math.max(57, k.r + 18, kw * 0.4 + 18) + 1;
-                bounds.m.set(b.kind, bb);
-              }
-              if (Math.abs(x - b.x) > bb || Math.abs(y - b.y) > bb) return false;
-              return this.blocksPoint(b, x, y, u);
-            });
+            return true;
+          }
+          blockedBuildings(x, y, u) {
+            const P0 = artProfiles(), g = this.buildingGrid(), list = g.at(x, y);
+            if (!list) return false;
+            for (let i = 0; i < list.length; i++) {
+              const b = list[i];
+              if (b.hp <= 0) continue;
+              const bb = g.bound(b.kind, D, P0);
+              if (Math.abs(x - b.x) > bb || Math.abs(y - b.y) > bb) continue;
+              if (this.blocksPoint(b, x, y, u)) return true;
+            }
+            return false;
           }
           /* the footprint test of one building (used by blockedBuildings; P4 4a also uses it to test a computer's placement before it builds) */
           blocksPoint(b, x, y, u) {
@@ -4202,16 +4988,68 @@
             u.engagement = memo;
             return false;
           }
+          /* P5: convex interior-cell fast check — returns true only when every 48 px cell in the axis-aligned bounding box of
+             the step is interior-free (fc.cells === 0) with no building in any covered 192 px spatial cell and no walls on the map. */
+          interiorFree(x, y, u) {
+            if (!this.world || u?.kind === "ant" || u?.kind === "carrier") return false;
+            const sea = this.sea(u);
+            const fc = this.terrainClass(sea);
+            if (!fc) return false;
+            const cx = Math.floor(x / 48), cy = Math.floor(y / 48);
+            if (cx < 0 || cy < 0 || cx >= fc.cols || cy >= fc.rows || fc.cells[cy * fc.cols + cx] !== 0) return false;
+            return !this.buildingGrid().at(x, y);
+          }
+          segmentInteriorFree(x0, y0, x1, y1, u) {
+            const fc = this.terrainClass(this.sea(u));
+            if (!fc) return false;
+            let cx0 = Math.floor(x0 / 48), cy0 = Math.floor(y0 / 48), cx1 = Math.floor(x1 / 48), cy1 = Math.floor(y1 / 48);
+            if (cx0 === cx1 && cy0 === cy1) return true;
+            if (cx1 < cx0) {
+              const t = cx0;
+              cx0 = cx1;
+              cx1 = t;
+            }
+            if (cy1 < cy0) {
+              const t = cy0;
+              cy0 = cy1;
+              cy1 = t;
+            }
+            if (cx0 < 0 || cy0 < 0 || cx1 >= fc.cols || cy1 >= fc.rows) return false;
+            const cells = fc.cells, cols = fc.cols;
+            for (let cy = cy0; cy <= cy1; cy++) {
+              const off = cy * cols;
+              for (let cx = cx0; cx <= cx1; cx++) if (cells[off + cx] !== 0) return false;
+            }
+            const bg = this.buildingGrid();
+            let bx0 = Math.floor(x0 / 192), by0 = Math.floor(y0 / 192), bx1 = Math.floor(x1 / 192), by1 = Math.floor(y1 / 192);
+            if (bx0 === bx1 && by0 === by1) return true;
+            if (bx1 < bx0) {
+              const t = bx0;
+              bx0 = bx1;
+              bx1 = t;
+            }
+            if (by1 < by0) {
+              const t = by0;
+              by0 = by1;
+              by1 = t;
+            }
+            for (let by = by0; by <= by1; by++) for (let bx = bx0; bx <= bx1; bx++) if (bg.at(bx * 192 + 96, by * 192 + 96)) return false;
+            return true;
+          }
           walk(u, p, stop, dt) {
             if (this.air(u)) return this.navigate(u, p, stop, dt);
-            if (this.blocked(u.x, u.y, u)) this.freeSpawn(u);
-            const start = { x: u.x, y: u.y }, done = this.navigate(u, p, stop, dt), length = dist(start, u);
+            const sx = u.x, sy = u.y, fastStart = !this.wallList?.().length && this.interiorFree(sx, sy, u);
+            if (!fastStart && this.blocked(sx, sy, u)) this.freeSpawn(u);
+            const sx2 = u.x, sy2 = u.y, done = this.navigate(u, p, stop, dt);
+            if (u.x === sx2 && u.y === sy2) return done;
+            if (fastStart && this.segmentInteriorFree(sx2, sy2, u.x, u.y, u)) return done;
+            const dx = u.x - sx2, dy = u.y - sy2, length = Math.hypot(dx, dy);
             for (let v = 2; v <= length + 2; v += 2) {
-              const q = Math.min(1, v / (length || 1)), x = start.x + (u.x - start.x) * q, y = start.y + (u.y - start.y) * q;
+              const q = Math.min(1, v / (length || 1)), x = sx2 + dx * q, y = sy2 + dy * q;
               if (this.blocked(x, y, u)) {
                 const a = Math.max(0, (v - 2) / (length || 1)), end = { x: u.x, y: u.y };
-                u.x = start.x + (u.x - start.x) * a;
-                u.y = start.y + (u.y - start.y) * a;
+                u.x = sx2 + dx * a;
+                u.y = sy2 + dy * a;
                 if (this.legDetour(u, u.path?.length ? u.path : [end])) return false;
                 u.path = [];
                 const key = this.pathGoals?.get(u.id);
@@ -4568,14 +5406,17 @@
             return false;
           }
           walk(u, p, stop, dt) {
+            const wl = this.wallList();
+            if (!wl.length) return this.workWalk(u, p, stop, dt);
             this.refreshWalls();
-            const before = { x: u.x, y: u.y }, result = this.workWalk(u, p, stop, dt);
-            if (this.air?.(u) || u.x === before.x && u.y === before.y) return result;
-            for (const b of this.wallList()) {
+            const bx = u.x, by = u.y, result = this.workWalk(u, p, stop, dt);
+            if (this.air?.(u) || u.x === bx && u.y === by) return result;
+            const before = { x: bx, y: by };
+            for (const b of wl) {
               if (b.hp <= 0 || !D[b.kind]?.wall || D[b.kind].gate && this.allied(b.team, u.team)) continue;
               for (const r of this._wallParts.get(b.id) || []) if (wallCrosses(before, u, r, Math.max(15, Math.min(26, D[u.kind].r || 15)))) {
-                u.x = before.x;
-                u.y = before.y;
+                u.x = bx;
+                u.y = by;
                 u.path = [];
                 u.repath = 0;
                 return false;
@@ -4825,17 +5666,18 @@
           /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
           sysWorkFacing(dt, c) {
             if (this.s.ended) return;
-            for (const u of this.s.units) {
-              const target = this.byId(u.combatTarget || (["attack", "gather", "build"].includes(u.order?.type) ? u.order.id : null));
+            const us = this.s.units, now = this.s.time;
+            for (let i = 0; i < us.length; i++) {
+              const u = us[i], ot = u.order?.type, tid = u.combatTarget || (ot === "attack" || ot === "gather" || ot === "build" ? u.order.id : null), target = tid ? this.byId(tid) : null;
               if (target) {
                 this.face(u, target);
                 u.workTarget = target.id;
               }
               if (u.working && u.workResource !== "hunt") {
                 u.actionType = u.workResource === "build" ? "build" : "gather";
-                u.actionAt = this.s.time;
-                if ((u._workVisual || 0) < this.s.time) {
-                  u._workVisual = this.s.time + 0.45;
+                u.actionAt = now;
+                if ((u._workVisual || 0) < now) {
+                  u._workVisual = now + 0.45;
                   this.fx("workStroke", { x: u.x, y: u.y, tx: target?.x ?? u.x + 15, ty: target?.y ?? u.y, resource: u.workResource }, 0.5);
                 }
               }
@@ -5613,11 +6455,23 @@
           /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
           sysAirResupply(dt, c) {
             this.migrateCampaign();
-            const s = this.s, before = c.resBefore = s.resources.map((r) => ({ ...r })), spent = c.spentBefore = s.battleStats?.map((x) => ({ ...x.spentBy })) || [];
+            const s = this.s;
+            c.resBefore = s.battleStats ? s.resources.map((r) => ({ food: r.food, wood: r.wood, gold: r.gold, stone: r.stone })) : null;
+            c.spentBefore = s.battleStats ? s.battleStats.map((x) => ({ food: x.spentBy.food, wood: x.spentBy.wood, gold: x.spentBy.gold, stone: x.spentBy.stone })) : null;
             s.bombs ?? (s.bombs = []);
-            this.tickCarrierAircraft(dt);
-            for (const u of s.units) {
-              if (!this.bomber(u) || u.embarkedOn) continue;
+            const us = s.units;
+            let hasCarrierOrWing = false;
+            for (let i = 0; i < us.length; i++) {
+              const k = us[i].kind;
+              if (k === "carrier" || k === "airwing") {
+                hasCarrierOrWing = true;
+                break;
+              }
+            }
+            if (hasCarrierOrWing) this.tickCarrierAircraft(dt);
+            for (let i = 0; i < us.length; i++) {
+              const u = us[i];
+              if (u.kind !== "gunship" && u.kind !== "bomber" && u.kind !== "airwing" || u.embarkedOn) continue;
               u.ammo ?? (u.ammo = this.payload(u));
               if (u.ammo === 0 || u.resupplying) {
                 const base = this.returnBase(u);
@@ -5653,8 +6507,9 @@
             }
           }
           sysCampaign(dt, c) {
-            const s = this.s, before = c.resBefore, spent = c.spentBefore;
-            for (const ship of s.units) {
+            const s = this.s, before = c.resBefore, spent = c.spentBefore, us = s.units, bs = s.buildings, nTeams = s.nations.length;
+            for (let i = 0; i < us.length; i++) {
+              const ship = us[i];
               if (ship.kind === "carrier") {
                 ship.queue ?? (ship.queue = []);
                 const q = ship.queue[0];
@@ -5694,23 +6549,60 @@
               }
               ship.loadRequests = remaining;
             }
-            for (const b of s.bombs.filter((b2) => b2.at <= s.time)) {
-              const source = this.byId(b.source) || { kind: b.kind, team: b.team };
-              for (const e of [...s.units, ...s.buildings].filter((e2) => e2.hp > 0 && !e2.embarkedOn && !this.air(e2) && this.hostile(b.team, e2.team) && dist(e2, b) < b.radius).slice(0, 10)) this.damage(e, b.damage, source);
-              this.fx("bombBlast", { x: b.x, y: b.y, radius: b.radius, team: b.team }, 1.2);
-              this.emit("sound", { kind: "cannon", x: b.x, y: b.y });
+            if (s.bombs.length) {
+              let anyBomb = false;
+              for (let i = 0; i < s.bombs.length; i++) {
+                const b = s.bombs[i];
+                if (b.at > s.time) continue;
+                anyBomb = true;
+                const source = this.byId(b.source) || { kind: b.kind, team: b.team };
+                for (const e of [...us, ...bs].filter((e2) => e2.hp > 0 && !e2.embarkedOn && !this.air(e2) && this.hostile(b.team, e2.team) && dist(e2, b) < b.radius).slice(0, 10)) this.damage(e, b.damage, source);
+                this.fx("bombBlast", { x: b.x, y: b.y, radius: b.radius, team: b.team }, 1.2);
+                this.emit("sound", { kind: "cannon", x: b.x, y: b.y });
+              }
+              if (anyBomb) s.bombs = s.bombs.filter((b) => b.at > s.time);
             }
-            s.bombs = s.bombs.filter((b) => b.at > s.time);
-            if (s.battleStats) for (let t = 0; t < s.nations.length; t++) {
-              const record = s.battleStats[t];
-              if (!this.infiniteResources?.()) for (const k of Object.keys(record.collected)) record.collected[k] += Math.max(0, s.resources[t][k] - before[t][k] + ((record.spentBy?.[k] || 0) - (spent[t]?.[k] || 0)));
-              record.maxPop = Math.max(record.maxPop, this.population(t));
-            }
-            if (s.time - (s.lastHistoryAt || 0) >= 10 || s.ended && !s.historyEnded) {
-              s.lastHistoryAt = s.time;
-              s.historyEnded = s.ended;
-              s.battleHistory.push({ time: s.time, teams: s.nations.map((_, t) => ({ economy: Object.values(s.battleStats?.[t]?.collected || {}).reduce((a, b) => a + b, 0), population: this.population(t), army: s.units.filter((u) => u.team === t && D[u.kind].damage > 0).length })) });
-              if (s.battleHistory.length > 360) s.battleHistory.shift();
+            const needHist = s.time - (s.lastHistoryAt || 0) >= 10 || s.ended && !s.historyEnded;
+            if (s.battleStats || needHist) {
+              const pops = new Int32Array(nTeams), armies = needHist ? new Int32Array(nTeams) : null;
+              const usNow = s.units;
+              for (let i = 0; i < usNow.length; i++) {
+                const u = usNow[i], t = u.team;
+                if (t >= 0 && t < nTeams) {
+                  const d = D[u.kind];
+                  pops[t] += d.pop || 1;
+                  if (armies && d.damage > 0) armies[t]++;
+                }
+              }
+              for (let i = 0; i < bs.length; i++) {
+                const b = bs[i], t = b.team, q = b.queue;
+                if (t >= 0 && t < nTeams && q && q.length) {
+                  for (let j = 0; j < q.length; j++) if (q[j].type === "unit") pops[t] += D[q[j].kind]?.pop || 1;
+                }
+              }
+              if (s.battleStats) {
+                const inf = !!this.infiniteResources?.();
+                for (let t = 0; t < nTeams; t++) {
+                  const record = s.battleStats[t];
+                  if (!inf) {
+                    const col = record.collected, res = s.resources[t], bef = before[t], sb = record.spentBy, sp = spent[t];
+                    col.food += Math.max(0, res.food - bef.food + ((sb?.food || 0) - (sp?.food || 0)));
+                    col.wood += Math.max(0, res.wood - bef.wood + ((sb?.wood || 0) - (sp?.wood || 0)));
+                    col.gold += Math.max(0, res.gold - bef.gold + ((sb?.gold || 0) - (sp?.gold || 0)));
+                    col.stone += Math.max(0, res.stone - bef.stone + ((sb?.stone || 0) - (sp?.stone || 0)));
+                  }
+                  if (pops[t] > record.maxPop) record.maxPop = pops[t];
+                }
+              }
+              if (needHist) {
+                s.lastHistoryAt = s.time;
+                s.historyEnded = s.ended;
+                s.battleHistory.push({ time: s.time, teams: s.nations.map((_, t) => {
+                  const c0 = s.battleStats?.[t]?.collected;
+                  return { economy: c0 ? c0.food + c0.wood + c0.gold + c0.stone : 0, population: pops[t], army: armies[t] };
+                }) });
+                if (s.battleHistory.length > 360) s.battleHistory.shift();
+              }
             }
           }
         }
@@ -6278,10 +7170,29 @@
           }
           /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
           sysWildlife(dt, c) {
-            for (const u of this.s.units.filter((u2) => D[u2.kind]?.wildlife)) {
-              const enemy = this.nearest(u, this.s.units.filter((e) => e.team >= 0 && e.hp > 0 && !e.embarkedOn && !this.air(e) && dist(e, u.anchor) < 400));
-              if (enemy && dist(u, u.anchor) < 460) this.order([u], { type: "attack", id: enemy.id });
-              else if (dist(u, u.anchor) > 40) this.order([u], { type: "move", ...u.anchor });
+            const units = this.s.units, ug = this.unitGrid();
+            for (let i = 0; i < units.length; i++) {
+              const u = units[i];
+              if (!D[u.kind]?.wildlife) continue;
+              const a = u.anchor, cs = ug.cellSize, x0 = Math.max(0, Math.floor((a.x - 424) / cs) + 1), x1 = Math.min(ug.cols - 1, Math.floor((a.x + 424) / cs) + 1), y0 = Math.max(0, Math.floor((a.y - 424) / cs) + 1), y1 = Math.min(ug.rows - 1, Math.floor((a.y + 424) / cs) + 1);
+              let enemy = null, bestD = Infinity, bestIdx = Infinity;
+              for (let gy = y0; gy <= y1; gy++) {
+                const off = gy * ug.cols;
+                for (let gx = x0; gx <= x1; gx++) for (let j = ug.head[off + gx]; j !== -1; j = ug.next[j]) {
+                  const e = units[j];
+                  if (!e || e.team < 0 || e.hp <= 0 || e.embarkedOn || this.air(e)) continue;
+                  const ax = e.x - a.x, ay = e.y - a.y;
+                  if (ax * ax + ay * ay >= 400 * 400) continue;
+                  const d = dist(u, e);
+                  if (d < bestD || d === bestD && j < bestIdx) {
+                    bestD = d;
+                    bestIdx = j;
+                    enemy = e;
+                  }
+                }
+              }
+              if (enemy && dist(u, a) < 460) this.order([u], { type: "attack", id: enemy.id });
+              else if (dist(u, a) > 40) this.order([u], { type: "move", ...a });
               else u.order = { type: "hold" };
             }
           }
@@ -6311,10 +7222,16 @@
     "public/direction.js"(exports, module) {
       ((root) => {
         "use strict";
-        const dirs = ["right", "front", "left", "back"], angles = { right: 0, front: Math.PI / 2, left: Math.PI, back: -Math.PI / 2 }, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+        const dirs = ["right", "front", "left", "back"], angles = { right: 0, front: Math.PI / 2, left: Math.PI, back: -Math.PI / 2 }, TWO_PI = Math.PI * 2, HYST = Math.PI / 4 + 0.12;
+        function wrap(a) {
+          let d = a % TWO_PI;
+          if (d > Math.PI) d -= TWO_PI;
+          else if (d < -Math.PI) d += TWO_PI;
+          return d;
+        }
         function choose(angle, previous) {
           if (!Number.isFinite(angle)) return previous || "right";
-          if (previous && Math.abs(wrap(angle - angles[previous])) <= Math.PI / 4 + 0.12) return previous;
+          if (previous && Math.abs(wrap(angle - angles[previous])) <= HYST) return previous;
           return dirs[(Math.round(angle / (Math.PI / 2)) % 4 + 4) % 4];
         }
         function resolve(u) {
@@ -6325,12 +7242,14 @@
         }
         function update(u, before) {
           const dx = u.x - before.x, dy = u.y - before.y;
-          if (Math.hypot(dx, dy) > 0.025 && !u.working && (u.path?.length || u.combatTarget || u.order && u.order.type !== "hold")) {
+          if (dx * dx + dy * dy > 625e-6 && !u.working && (u.path?.length || u.combatTarget || u.order && u.order.type !== "hold")) {
             u.lookAngle = Math.atan2(dy, dx);
             u.viewDirection = choose(u.lookAngle, u.viewDirection);
           } else if (u.working || u.combatTarget || u.castUntil > 0) u.viewDirection = choose(u.lookAngle, u.viewDirection);
           u.viewDirection ?? (u.viewDirection = resolve(u));
-          if (["left", "right"].includes(u.viewDirection)) u.facing = u.viewDirection === "left" ? -1 : 1;
+          const vd = u.viewDirection;
+          if (vd === "left") u.facing = -1;
+          else if (vd === "right") u.facing = 1;
         }
         const api = { dirs, choose, resolve, update };
         if (typeof module !== "undefined" && module.exports) module.exports = api;
@@ -6927,13 +7846,59 @@
           }
           /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
           sysFacingCapture(dt, c) {
-            c.positions = new Map(this.s.units.map((u) => [u.id, { x: u.x, y: u.y }]));
+            const us = this.s.units, n = us.length;
+            let cap = this._faceCap || 0;
+            if (n > cap) {
+              cap = cap || 256;
+              while (cap < n) cap <<= 1;
+              this._faceCap = cap;
+              this._faceId = new Int32Array(cap);
+              this._faceX = new Float64Array(cap);
+              this._faceY = new Float64Array(cap);
+            }
+            const id = this._faceId, fx = this._faceX, fy = this._faceY;
+            let mono = true, prev = -1;
+            for (let i = 0; i < n; i++) {
+              const u = us[i], uid = u.id;
+              if (uid <= prev) mono = false;
+              prev = uid;
+              id[i] = uid;
+              fx[i] = u.x;
+              fy[i] = u.y;
+            }
+            c.faceN = n;
+            c.faceMono = mono;
+            if (!mono) {
+              const m = /* @__PURE__ */ new Map();
+              for (let i = 0; i < n; i++) m.set(id[i], i);
+              c.faceMap = m;
+            }
           }
           sysFacing(dt, c) {
-            const positions = c.positions;
-            for (const u of this.s.units) {
-              F.update(u, positions.get(u.id) || u);
-              if (u.healActionAt === this.s.time) {
+            const us = this.s.units, n = c.faceN || 0, id = this._faceId, fx = this._faceX, fy = this._faceY, tmp = this._faceTmp || (this._faceTmp = { x: 0, y: 0 }), now = this.s.time;
+            let p = 0;
+            const mono = c.faceMono, map = c.faceMap;
+            for (let i = 0; i < us.length; i++) {
+              const u = us[i];
+              let k = -1;
+              if (mono) {
+                while (p < n && id[p] < u.id) p++;
+                if (p < n && id[p] === u.id) k = p;
+              } else if (map) {
+                const idx = map.get(u.id);
+                if (idx !== void 0) k = idx;
+              }
+              if (k >= 0) {
+                if (u.x === fx[k] && u.y === fy[k] && !u.working && !u.combatTarget && !(u.castUntil > 0) && u.viewDirection) {
+                  if (u.viewDirection === "left") u.facing = -1;
+                  else if (u.viewDirection === "right") u.facing = 1;
+                } else {
+                  tmp.x = fx[k];
+                  tmp.y = fy[k];
+                  F.update(u, tmp);
+                }
+              } else F.update(u, u);
+              if (u.healActionAt === now) {
                 u.viewDirection = F.choose(u.lookAngle, u.viewDirection);
                 u.visualDirection = u.viewDirection;
               }
@@ -7500,53 +8465,122 @@
             const s = this.s;
             if (this._balloonAt !== s.time) {
               this._balloonAt = s.time;
-              const m = /* @__PURE__ */ new Map();
-              for (const u of s.units) if (u.kind === "scoutballoon" && u.hp > 0 && !u.embarkedOn) {
-                let list = m.get(u.team);
-                if (!list) m.set(u.team, list = []);
-                list.push(u);
+              const m = /* @__PURE__ */ new Map(), us = s.units;
+              let any = false;
+              for (let i = 0; i < us.length; i++) {
+                const u = us[i];
+                if (u.kind === "scoutballoon" && u.hp > 0 && !u.embarkedOn) {
+                  any = true;
+                  let list = m.get(u.team);
+                  if (!list) m.set(u.team, list = []);
+                  list.push(u);
+                }
               }
               this._balloonMap = m;
+              this._balloonAny = any;
             }
-            return this._balloonMap.get(team) || [];
+            return this._balloonAny ? this._balloonMap.get(team) || [] : [];
           }
           spotted(e) {
             const d = D[e.kind];
-            if (!d || !SPOT_ROLES.includes(d.role) || e.team < 0 || e.embarkedOn) return false;
+            if (!d || d.role !== "cannon" && d.role !== "bombship" || e.team < 0 || e.embarkedOn) return false;
             if (e.__spotted) return true;
-            for (const b of this.balloons(e.team)) if (dist(b, e) <= this.sight(b)) return true;
+            if (this._balloonAt === this.s.time && !this._balloonAny) return false;
+            const list = this.balloons(e.team);
+            for (let i = 0; i < list.length; i++) {
+              const b = list[i], r = this.sight(b), dx = b.x - e.x, dy = b.y - e.y;
+              if (dx * dx + dy * dy <= r * r) return true;
+            }
             return false;
           }
+          /* P5: flat fast-path for the 4 hot stat keys (speed, range, damage, armor) — mathematically identical to the 9-layer
+             super.stat() chain (engine -> empires -> dynasties -> worlds -> frontiers -> siege -> campaign -> economy -> v40),
+             collapsing ~9 virtual dispatches per call into one O(1) pass; hp and uncommon keys delegate to super.stat(). */
           stat(e, key) {
-            let v = super.stat(e, key);
-            if (key === "range" && this.spotted(e)) v *= 1 + BALLOON.spotRange;
-            if (key === "damage" || key === "armor" || key === "speed") {
-              if (this.inAura(e)) {
-                if (key === "damage") v *= 1 + HERO.damage;
-                else if (key === "armor") v += HERO.armor;
-                else v *= 1 + HERO.speed;
-              }
-              if (key === "damage" && this.mourning(e.team)) v *= 1 - HERO.mourn;
+            const s = this.s, d = D[e.kind];
+            if (!d || key === "hp") {
+              return super.stat(e, key);
             }
-            return v;
+            const team = e.team, t = s.tech[team] || {}, nid = s.nations?.[team], n = nid && K2.nations?.[nid] ? nid : "britain", sea = d.domain === "sea", air = d.domain === "air", doc = t["doctrine_" + n] || 0;
+            if (key === "speed") {
+              let v = d.speed || 0;
+              if (sea) v *= 1 + (t.navigation || 0) * 0.07;
+              if (n === "japan" && doc && d.role === "infantry") v *= 1.08;
+              if (e.buff && e.buff.until > s.time) v *= e.buff.speed || 1;
+              if (e.kind === "villager" && e.cargo?.amount > 0) v *= 1 + 0.12 * (t.hauling || 0);
+              if (this.inAura(e)) v *= 1 + HERO.speed;
+              return v;
+            }
+            if (key === "range") {
+              if (e.kind === "gunship" || e.kind === "bomber" || e.kind === "airwing") return 24;
+              let v = d.range || 0;
+              if (sea && n === "china") v *= 0.95;
+              if (!sea && !air && d.range > 90) {
+                v *= 1 + (t.ballistics || 0) * 0.07;
+                if (n === "britain" && doc && e.kind === "longbow") v *= 1.12;
+              }
+              if (this.spotted(e)) v *= 1 + BALLOON.spotRange;
+              return v;
+            }
+            if (key === "damage") {
+              let v = (d.damage || 0) * (1 + (t.weapons || 0) * 0.2 + (e.rank || 0) * 0.12);
+              if (n === "japan" && d.role === "infantry") v *= 1.08;
+              if (doc && (n === "china" && e.kind === "repeater" || (n === "prussia" || n === "usa") && d.role === "musketeer")) v *= n === "china" ? 1.12 : 1.1;
+              if (t.shells && d.role === "cannon") v *= 1.15;
+              if (e.buff && e.buff.until > s.time) v *= e.buff.damage || 1;
+              if (team > 0) v *= this.profile(team).damage;
+              if (d.hero && s.loot?.[team]?.chosen === "pearl") v *= 1.06;
+              if (t.smokeless && d.role === "musketeer") v *= 1.08;
+              if (this.inAura(e)) v *= 1 + HERO.damage;
+              if (this.mourning(team)) v *= 1 - HERO.mourn;
+              return v;
+            }
+            if (key === "armor") {
+              let v = (d.building ? 0 : (t.armor || 0) * 3) + (d.baseArmor || 0);
+              if (n === "prussia" && d.role === "musketeer") v++;
+              if (n === "france" && doc && d.role === "cavalry") v += 2;
+              if (e.buff && e.buff.until > s.time) v += e.buff.armor || 0;
+              if (d.hero) {
+                const a = s.loot?.[team]?.chosen;
+                v += a === "armor" ? 4 : a === "pearl" ? 2 : 0;
+                if (t.runeward) v += 2;
+              }
+              if (t.rolledsteel && d.role === "cannon") v += e.kind === "steamcrawler" ? 2 : 1;
+              if (this.inAura(e)) v += HERO.armor;
+              return v;
+            }
+            return super.stat(e, key);
           }
           /* ---- 5. hero ---- */
           heroes(team) {
             const s = this.s;
             if (this._heroAt !== s.time) {
               this._heroAt = s.time;
-              const m = /* @__PURE__ */ new Map();
-              for (const u of s.units) if (D[u.kind]?.hero && !D[u.kind].companion && u.hp > 0 && !u.embarkedOn) m.set(u.team, u);
+              const m = /* @__PURE__ */ new Map(), arr = [], us = s.units;
+              let any = false;
+              for (let i = 0; i < us.length; i++) {
+                const u = us[i], d = D[u.kind];
+                if (d?.hero && !d.companion && u.hp > 0 && !u.embarkedOn) {
+                  any = true;
+                  m.set(u.team, u);
+                  if (u.team >= 0) arr[u.team] = u;
+                }
+              }
               this._heroMap = m;
+              this._heroArr = arr;
+              this._heroAny = any;
             }
-            return this._heroMap.get(team) || null;
+            return this._heroAny ? team >= 0 ? this._heroArr[team] || null : this._heroMap.get(team) || null : null;
           }
           inAura(e) {
             if (e.__aura) return true;
+            if (this._heroAt === this.s.time && !this._heroAny) return false;
             const d = D[e.kind];
-            if (!d || d.hero || d.building || !(d.damage > 0) || e.kind === "villager" || e.team < 0 || e.embarkedOn || this.sea?.(e) || this.air?.(e)) return false;
+            if (!d || d.hero || d.building || !(d.damage > 0) || e.kind === "villager" || e.team < 0 || e.embarkedOn || d.domain === "sea" || d.domain === "air") return false;
             const h = this.heroes(e.team);
-            return !!h && dist(h, e) <= HERO.radius;
+            if (!h) return false;
+            const dx = h.x - e.x, dy = h.y - e.y;
+            return dx * dx + dy * dy <= HERO.radius * HERO.radius;
           }
           mourning(team) {
             return (this.s.heroMourning?.[team] || 0) > this.s.time;
@@ -7592,13 +8626,21 @@
           }
           /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
           sysHeroWatch(dt, c) {
-            const before = c.heroesBefore = /* @__PURE__ */ new Map();
-            for (const u of this.s.units) if (D[u.kind]?.hero && !D[u.kind].companion) before.set(u.id, u.team);
+            let before = null;
+            const us = this.s.units;
+            for (let i = 0; i < us.length; i++) {
+              const u = us[i], d = D[u.kind];
+              if (d?.hero && !d.companion) {
+                if (!before) before = /* @__PURE__ */ new Map();
+                before.set(u.id, u.team);
+              }
+            }
+            c.heroesBefore = before;
           }
           sysHeroGuardSurvey(dt, c) {
             const before = c.heroesBefore;
             const s = this.s;
-            for (const [id, team] of before) {
+            if (before) for (const [id, team] of before) {
               if (!this.byId(id)) {
                 s.heroMourning ?? (s.heroMourning = s.nations.map(() => 0));
                 s.heroMourning[team] = s.time + HERO.mournFor;
@@ -7611,7 +8653,7 @@
             if (half !== this._surveyHalf) {
               this._surveyHalf = half;
               this.balloons(0);
-              this.survey();
+              if (this._balloonAny) this.survey();
             }
           }
           /* Low-health fallback (player orders win: only heroes idle, holding, or on attack-move fall back) and computer
@@ -9612,9 +10654,19 @@
             return super.aiRetreat(team, v, { x: safe.x + dx / l * off, y: safe.y + dy / l * off }, why);
           }
           aiLocalPower(team, c, radius, view) {
+            const r22 = radius * radius, cx = c.x, cy = c.y;
             let enemy = 0;
-            for (const e of view.units) if (dist(e, c) < radius && this.aiHostileArmed(team, e)) enemy += this.aiPower(e);
-            for (const b of view.buildings) if (b.hp > 0 && b.team >= 0 && this.hostile(team, b.team) && D[b.kind]?.damage > 0 && dist(b, c) < radius) enemy += this.aiPower(b) * 1.2;
+            const vu = view.units, vb = view.buildings;
+            for (let i = 0; i < vu.length; i++) {
+              const e = vu[i], dx = e.x - cx, dy = e.y - cy;
+              if (dx * dx + dy * dy < r22 && this.aiHostileArmed(team, e)) enemy += this.aiPower(e);
+            }
+            for (let i = 0; i < vb.length; i++) {
+              const b = vb[i];
+              if (b.hp <= 0 || b.team < 0 || !(D[b.kind]?.damage > 0)) continue;
+              const dx = b.x - cx, dy = b.y - cy;
+              if (dx * dx + dy * dy < r22 && this.hostile(team, b.team)) enemy += this.aiPower(b) * 1.2;
+            }
             return enemy;
           }
           aiWaves(team, town) {
@@ -9740,12 +10792,14 @@
               if (melee.length && k.focus >= 1) {
                 const groups = /* @__PURE__ */ new Map();
                 for (const u of melee) {
-                  const cur = this.aiCur(u);
+                  const cur = this.aiCur(u), ux = u.x, uy = u.y;
                   let best = null, bs = 0;
-                  for (const e of foes) {
-                    const d = dist(e, u);
-                    if (d > 220) continue;
-                    const sc = value(e) * (1 + K2.counterMultiplier(u.kind, e.kind) * 0.3) / (1 + d / 150);
+                  for (let fi = 0; fi < foes.length; fi++) {
+                    const e = foes[fi], dx = e.x - ux, dy = e.y - uy;
+                    if (dx > 220 || dx < -220 || dy > 220 || dy < -220) continue;
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 > 48400) continue;
+                    const d = Math.sqrt(d2), sc = value(e) * (1 + K2.counterMultiplier(u.kind, e.kind) * 0.3) / (1 + d / 150);
                     if (sc > bs) {
                       bs = sc;
                       best = e;
@@ -9763,7 +10817,17 @@
               }
               if (k.kite > 0 && this.rand(0, 1) < k.kite) {
                 for (const u of ranged) {
-                  const m = foes.find((e) => (D[e.kind].range || 0) < 60 && D[e.kind].damage > 0 && dist(e, u) < 75);
+                  const ux = u.x, uy = u.y;
+                  let m = null;
+                  for (let fi = 0; fi < foes.length; fi++) {
+                    const e = foes[fi];
+                    if ((D[e.kind].range || 0) >= 60 || !(D[e.kind].damage > 0)) continue;
+                    const dx2 = e.x - ux, dy2 = e.y - uy;
+                    if (dx2 * dx2 + dy2 * dy2 < 5625) {
+                      m = e;
+                      break;
+                    }
+                  }
                   if (!m) continue;
                   const dx = u.x - m.x, dy = u.y - m.y, l = Math.hypot(dx, dy) || 1, x = u.x + dx / l * 95, y = u.y + dy / l * 95;
                   if (this.blocked(x, y, u) || !this.aiAct(team)) continue;
@@ -9863,7 +10927,29 @@
           aiDefend(team, town) {
             const s = this.s, h = this.aiH(team), k = this.aiSkill(team), view = this.view(team), foes = view.units.filter((e) => this.aiHostileArmed(team, e) && !this.air?.(e));
             const workers = s.units.filter((u) => u.team === team && u.kind === "villager" && u.hp > 0 && !u.embarkedOn), eco = s.buildings.filter((b) => b.team === team && b.hp > 0 && ECO.includes(b.kind));
-            const threatened = foes.length ? workers.filter((u) => foes.some((e) => dist(e, u) < 300)) : [], hitEco = foes.length ? eco.filter((b) => foes.some((e) => dist(e, b) < 320)) : [];
+            const threatened = [], hitEco = [];
+            if (foes.length) {
+              for (let wi = 0; wi < workers.length; wi++) {
+                const u = workers[wi], ux = u.x, uy = u.y;
+                for (let fi = 0; fi < foes.length; fi++) {
+                  const dx = foes[fi].x - ux, dy = foes[fi].y - uy;
+                  if (dx * dx + dy * dy < 9e4) {
+                    threatened.push(u);
+                    break;
+                  }
+                }
+              }
+              for (let bi = 0; bi < eco.length; bi++) {
+                const b = eco[bi], bx = b.x, by = b.y;
+                for (let fi = 0; fi < foes.length; fi++) {
+                  const dx = foes[fi].x - bx, dy = foes[fi].y - by;
+                  if (dx * dx + dy * dy < 102400) {
+                    hitEco.push(b);
+                    break;
+                  }
+                }
+              }
+            }
             if (threatened.length || hitEco.length) {
               if (h.alert < 0) h.alert = s.time;
             } else h.alert = -1;
@@ -10031,24 +11117,31 @@
           sysAIHumanlike(dt, c) {
             this.aiScope(() => this.aiHumanTurn());
           }
-          /* P4 4a: computer players (behaviour registry + v42 defend/micro) run in the AI phase: they only queue commands. */
+          /* P4 4a / P5: computer players (behaviour registry + v42 defend/micro) run in the AI phase and only queue commands.
+             P5 compute budget: at most one AI seat runs aiDefend and at most one runs aiMicro per simulation step (additional due
+             seats run 0.05 s later on the next step), preventing multi-faction battles from piling all AI scans into one step. */
           aiHumanTurn() {
             const s = this.s;
             if (!s.ended && AI_JOB_KEYS.length) this.aiBehaviorStep();
             if (s.ended || !s.aiHuman) return;
+            let defRan = false, micRan = false;
             for (const key of Object.keys(s.aiHuman)) {
               const team = +key;
               if (!this.aiHumanOn(team)) continue;
               const h = s.aiHuman[key];
               const k = this.aiSkill(team);
-              if (s.time >= (h.defendAt || 0)) {
+              if (!defRan && s.time >= (h.defendAt || 0)) {
+                defRan = true;
                 h.defendAt = s.time + Math.max(1.5, k.react);
                 const town = this.townOf(team);
                 if (town) this.aiDefend(team, town);
               }
-              if (s.time < (h.microAt || 0)) continue;
-              h.microAt = s.time + k.micro;
-              this.aiMicro(team);
+              if (!micRan && s.time >= (h.microAt || 0)) {
+                micRan = true;
+                h.microAt = s.time + k.micro;
+                this.aiMicro(team);
+              }
+              if (defRan && micRan) break;
             }
           }
         }
