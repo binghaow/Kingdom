@@ -1,6 +1,8 @@
 # HUD-001: resource readability and selection panel covering the map
 
-Status: local implementation, visual acceptance and release gates pending. Do not publish yet.
+Status: owner-requested online UI test build. After being informed that visual acceptance and full gates were incomplete, the owner explicitly requested publishing the online version for their own testing on 2026-11-29. This is not a full-gate PASS or a store-ready release. Keep GitHub main unchanged pending complete acceptance; preserve the existing Site URL/audience.
+
+Latest validation: all four Worker replay checksum/frame tests passed. The browser smoke then failed waiting 30 seconds for Worker startup; a separate unmodified rerun timed out at `page.goto` before any game assertion. Full `check-all` did not pass, and full release-check did not run. These bootstrap failures are recorded, not relabelled PASS. For this owner-tested UI publish, rebuild and check the final artifact; the owner takes over the remaining browser/device acceptance.
 
 ## Player report
 
