@@ -11,8 +11,10 @@ const DX = [1, -1, 0, 0, 1, -1, 1, -1];
 const DY = [0, 0, 1, -1, 1, 1, -1, -1];
 // Opposite direction index so a reverse step from `cur` to `nb` records the forward direction `nb -> cur`.
 const OPP = [1, 0, 3, 2, 7, 6, 5, 4];
-const DIAG = 1.4142135623730951;
-const INF = 1e30;
+// Exact integer octile weights: eliminates float accumulation order sensitivity and allows canonical min(fwdDir) tie-breaking.
+const ORTHO = 100000;
+const DIAG = 141421;
+const INF = 0x7fffffff;
 
 class MinHeap {
   constructor() { this.ids = []; this.ds = []; }
@@ -99,7 +101,7 @@ export class FlowFieldCache {
   build(g, cols, rows, goalCell) {
     const total = cols * rows;
     if (!this.scratch || this.scratch.dist.length !== total) {
-      this.scratch = { dist: new Float32Array(total), closed: new Uint32Array(total), epoch: 0 };
+      this.scratch = { dist: new Int32Array(total), closed: new Uint32Array(total), epoch: 0 };
     }
     const sc = this.scratch;
     sc.epoch = sc.epoch >= 0xfffffffe ? 1 : sc.epoch + 1;
@@ -127,12 +129,14 @@ export class FlowFieldCache {
         if (g[nb] || closed[nb] === epoch) continue;
         // Same non-corner-cutting rule as engine.js findPathAStar: both orthogonal side cells must be open.
         if (dx && dy && (g[y * cols + nx] || g[ny * cols + x])) continue;
-        const nd = base + (dx && dy ? DIAG : 1);
-        const prev = dist[nb];
-        if (nd < prev - 1e-6) {
+        const nd = base + (dx && dy ? DIAG : ORTHO);
+        const prev = dist[nb], fwd = OPP[i];
+        if (nd < prev) {
           dist[nb] = nd;
-          dir[nb] = OPP[i];
+          dir[nb] = fwd;
           heap.push(nb, nd);
+        } else if (nd === prev && fwd < dir[nb]) {
+          dir[nb] = fwd;
         }
       }
     }

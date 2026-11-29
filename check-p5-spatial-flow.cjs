@@ -96,7 +96,158 @@ async function main() {
   const g2 = g.slice();
   assert.equal(ff.acquire(g2, cols, rows, goal), null, 'new grid instance must not reuse old grid flow field');
 
-  console.log(`PASS P5 spatial & flow field: ${totalPoints} random terrain points across ${mapIds.length} maps 100% exact (${hitPct}% O(1) interior hits), building grid 100% exact, ${compared} flow-field paths match A* optimal cost with 0 corner cuts and grid-identity invalidation`);
+  // 4. Cold/warm findPath() cache purity + continuous vs snapshot-restored large same-target group determinism.
+  const { checksum } = await import(pathToFileURL(path.resolve('src/core/hash.js')).href);
+  const coldSim = new K.Sim('normal', null, { nations: ['britain', 'france', 'china'], groups: [1, 2, 3], mapId: 'coast_l', seed: 8080, fog: false });
+  const warmSim = new K.Sim('normal', JSON.parse(coldSim.serialize()), { nations: ['britain', 'france', 'china'], groups: [1, 2, 3], mapId: 'coast_l', seed: 8080, fog: false });
+  const goalPt = { x: gx * 48 + 24, y: gy * 48 + 24 };
+  // Warm warmSim with 24 distinct starts to the exact same goal cell before comparing against coldSim.
+  for (let i = 0; i < 24; i++) {
+    const sc = openCells[Math.floor(rand() * openCells.length)];
+    const px = (sc % cols) * 48 + 24, py = Math.floor(sc / cols) * 48 + 24;
+    warmSim.findPath({ ...u, x: px, y: py }, goalPt.x, goalPt.y);
+  }
+  for (let i = 0; i < 20; i++) {
+    const sc = openCells[Math.floor(rand() * openCells.length)];
+    const px = (sc % cols) * 48 + 24, py = Math.floor(sc / cols) * 48 + 24;
+    const probe = { ...u, x: px, y: py };
+    const pWarm = warmSim.findPath(probe, goalPt.x, goalPt.y);
+    const pCold = coldSim.findPath(probe, goalPt.x, goalPt.y);
+    assert.deepEqual(pWarm, pCold, `cold/warm findPath mismatch at start cell ${sc} -> goal ${goal}`);
+  }
+
+  // Continuous run vs lockstep snapshot-restored run (networkPersistent -> networkHydrate) with an 80-unit same-target group.
+  const cont = new K.NetworkSim('normal', null, { nations: ['britain', 'france'], groups: [1, 2], humanTeams: [0], mapId: 'coast_l', seed: 4242, fog: true });
+  const t0 = cont.s.buildings.find((b) => b.team === 0 && b.kind === 'town');
+  const t1 = cont.s.buildings.find((b) => b.team === 1 && b.kind === 'town');
+  const army = [];
+  for (let i = 0; i < 80; i++) {
+    const a = i * 0.57, r = 130 + (i * 31) % 280;
+    const unit = cont.add(i % 2 ? 'infantry' : 'archer', 0, t0.x + Math.cos(a) * r, t0.y + Math.sin(a) * r);
+    cont.freeSpawn(unit);
+    army.push(unit);
+  }
+  cont.order(army, { type: 'advance', x: (t0.x + t1.x) / 2, y: (t0.y + t1.y) / 2 });
+  for (let step = 0; step < 30; step++) cont.tick(0.05);
+  // Normalize continuous peer at snapshot boundary (matching LockstepClient.normalize), then compare warm vs cold hydrated peer.
+  const snapText = JSON.stringify(K.networkPersistent(cont));
+  const warmPeer = K.networkHydrate(JSON.parse(snapText));
+  const coldPeer = K.networkHydrate(JSON.parse(snapText));
+  // Pre-warm warmPeer's path memo with 30 queries to the shared target before stepping.
+  const midGoal = { x: (t0.x + t1.x) / 2, y: (t0.y + t1.y) / 2 };
+  for (let i = 0; i < 30 && i < warmPeer.s.units.length; i++) {
+    const wu = warmPeer.s.units[i];
+    if (!warmPeer.sea(wu) && !warmPeer.air(wu)) warmPeer.findPath(wu, midGoal.x, midGoal.y);
+  }
+  assert.equal(checksum(warmPeer).hash, checksum(coldPeer).hash, 'snapshot restore initial hash mismatch');
+  for (let step = 30; step < 110; step++) {
+    warmPeer.tick(0.05);
+    coldPeer.tick(0.05);
+    if (step % 20 === 19) {
+      assert.equal(checksum(warmPeer).hash, checksum(coldPeer).hash, `warm vs cold snapshot peer diverged at step ${step + 1}`);
+      for (let k = 0; k < Math.min(20, warmPeer.s.units.length); k++) {
+        assert.deepEqual(warmPeer.s.units[k].path, coldPeer.s.units[k].path, `path mismatch after snapshot at step ${step + 1}, unit ${warmPeer.s.units[k].id}`);
+      }
+    }
+  }
+  // Also verify single-player save restore (serialize -> new K.Sim) determinism between warm-cache and cold-cache loads.
+  const spText = cont.serialize();
+  const spWarm = new K.Sim('normal', JSON.parse(spText), { nations: ['britain', 'france'], groups: [1, 2], mapId: 'coast_l', seed: 4242, fog: true });
+  const spCold = new K.Sim('normal', JSON.parse(spText), { nations: ['britain', 'france'], groups: [1, 2], mapId: 'coast_l', seed: 4242, fog: true });
+  for (let i = 0; i < 30 && i < spWarm.s.units.length; i++) {
+    const wu = spWarm.s.units[i];
+    if (!spWarm.sea(wu) && !spWarm.air(wu)) spWarm.findPath(wu, midGoal.x, midGoal.y);
+  }
+  assert.equal(checksum(spWarm).hash, checksum(spCold).hash, 'single-player save restore initial hash mismatch');
+  for (let step = 0; step < 60; step++) {
+    spWarm.tick(0.05);
+    spCold.tick(0.05);
+  }
+  assert.equal(checksum(spWarm).hash, checksum(spCold).hash, 'single-player warm vs cold save restore diverged');
+
+  // 5. Spatial index validity on unload (direct + command queue before engine.clock), board, teleport, in-place replacement, and snapshot resume.
+  const uSim = new K.NetworkSim('normal', null, { nations: ['britain', 'france'], groups: [1, 2], humanTeams: [0], mapId: 'coast_s', seed: 4242, fog: false });
+  uSim.tick(0.05);
+  // Warm unitGrid before mutating state without changing units.length or _ticks.
+  const bear = uSim.s.units.find((x) => x.kind === 'bear' || x.kind === 'jackal') || uSim.add('bear', -1, 1400, 1400, { anchor: { x: 1400, y: 1400 } });
+  const ax = bear.anchor ? bear.anchor.x : bear.x, ay = bear.anchor ? bear.anchor.y : bear.y;
+  const ship = uSim.add('transport', 0, ax + 120, ay + 40);
+  const passenger = uSim.add('infantry', 0, ship.x, ship.y, { embarkedOn: ship.id });
+  ship.cargo = [passenger.id];
+  uSim.unitGrid(true); // warm index while passenger is embarked
+  // Unload / clear embarkedOn & move next to wildlife without changing array length or _ticks.
+  passenger.embarkedOn = null;
+  passenger.x = ax + 80;
+  passenger.y = ay + 20;
+  const uSnap = JSON.stringify(K.networkPersistent(uSim));
+  const uRestored = K.networkHydrate(JSON.parse(uSnap));
+  const uWarmNorm = K.networkHydrate(JSON.parse(uSnap));
+  // Pre-warm uWarmNorm BEFORE clearing embarkedOn on a second copy, AND test direct hot uSim vs cold uRestored.
+  const hotFound = uSim.unitGrid().nearestUnit(uSim.s.units, ax, ay, 300, (e) => e.id === passenger.id, 0);
+  const coldFound = uRestored.unitGrid().nearestUnit(uRestored.s.units, ax, ay, 300, (e) => e.id === passenger.id, 0);
+  assert.equal(hotFound?.id, passenger.id, 'hot unitGrid missed unloaded unit');
+  assert.equal(coldFound?.id, passenger.id, 'cold unitGrid missed unloaded unit');
+  // Test unload through command queue (drainCommands runs before wildlife/monsters and before engine.clock).
+  const cmdSim = new K.NetworkSim('normal', null, { nations: ['britain', 'france'], groups: [1, 2], humanTeams: [0], mapId: 'coast_s', seed: 4242, fog: false });
+  cmdSim.tick(0.05);
+  const cShip = cmdSim.s.units.find((x) => x.kind === 'transport') || cmdSim.add('transport', 0, 1200, 1200);
+  // Place ship near open coast land so real unload() succeeds.
+  let shore = null;
+  for (let y = 100; y < cmdSim.world.height - 100 && !shore; y += 48) {
+    for (let x = 100; x < cmdSim.world.width - 100 && !shore; x += 48) {
+      if (cmdSim.blocked(x, y, cShip)) continue;
+      if (!cmdSim.blocked(x, y - 96, { kind: 'infantry', team: 0 })) shore = { x, y };
+    }
+  }
+  assert(shore, 'could not find coastal shore spot for transport unload test');
+  cShip.x = shore.x; cShip.y = shore.y;
+  const cPass = cmdSim.add('infantry', 0, cShip.x, cShip.y, { embarkedOn: cShip.id });
+  cShip.cargo = [cPass.id];
+  const cSnap = JSON.stringify(K.networkPersistent(cmdSim));
+  const cWarm = K.networkHydrate(JSON.parse(cSnap));
+  const cCold = K.networkHydrate(JSON.parse(cSnap));
+  cWarm.unitGrid(true); // warm index on cWarm while passenger is embarked
+  cWarm.s.commandQueue = [{ type: 'unload', team: 0, args: [{ $e: cShip.id }] }];
+  cCold.s.commandQueue = [{ type: 'unload', team: 0, args: [{ $e: cShip.id }] }];
+  for (let step = 0; step < 30; step++) {
+    cWarm.tick(0.05);
+    cCold.tick(0.05);
+  }
+  assert.equal(cWarm.byId(cPass.id)?.embarkedOn, null, 'queued unload command did not unload passenger');
+  assert.equal(checksum(cWarm).hash, checksum(cCold).hash, 'warm vs cold diverged after queued unload command');
+  // Run uWarmNorm vs uRestored forward 30 steps and verify identical checksums.
+  for (let step = 0; step < 30; step++) {
+    uWarmNorm.tick(0.05);
+    uRestored.tick(0.05);
+  }
+  assert.equal(checksum(uWarmNorm).hash, checksum(uRestored).hash, 'warm vs restored diverged after unload');
+
+  // Board + teleport + in-place replacement at same _ticks and same units.length.
+  const moved = uSim.byId(passenger.id);
+  if (moved) {
+    uSim.unitGrid(true);
+    moved.x += 500;
+    moved.y += 500;
+    const afterTeleport = uSim.unitGrid().nearestUnit(uSim.s.units, moved.x, moved.y, 60, (e) => e.id === moved.id, 0);
+    assert.equal(afterTeleport?.id, moved.id, 'unitGrid missed teleported unit');
+    moved.embarkedOn = ship.id;
+    const afterBoard = uSim.unitGrid().nearestUnit(uSim.s.units, moved.x, moved.y, 60, (e) => e.id === moved.id, 0);
+    assert.equal(afterBoard, null, 'unitGrid still returned boarded unit');
+    // In-place array slot replacement with same length.
+    const idx = uSim.s.units.indexOf(moved);
+    uSim.s.units[idx] = { ...moved, id: uSim.s.id++, embarkedOn: null, x: ax + 60, y: ay + 60 };
+    const afterReplace = uSim.unitGrid().nearestUnit(uSim.s.units, ax + 60, ay + 60, 60, (e) => e.id === uSim.s.units[idx].id, 0);
+    assert.equal(afterReplace?.id, uSim.s.units[idx].id, 'unitGrid missed in-place replaced unit');
+  }
+  // BuildingSpatialGrid in-place replacement with same length.
+  const bSim = new K.Sim('normal', null, { nations: ['britain', 'france'], groups: [1, 2], mapId: 'coast_s', seed: 4242, fog: false });
+  const b0 = bSim.s.buildings[0];
+  bSim.buildingGrid();
+  const movedBx = b0.x + 400, movedBy = b0.y + 400;
+  bSim.s.buildings[0] = { ...b0, id: bSim.s.id++, x: movedBx, y: movedBy };
+  assert.equal(bSim.blockedBuildings(movedBx, movedBy, null), true, 'BuildingSpatialGrid missed in-place moved/replaced building');
+
+  console.log(`PASS P5 spatial & flow field: ${totalPoints} random terrain points across ${mapIds.length} maps 100% exact (${hitPct}% O(1) interior hits), building grid 100% exact, ${compared} flow-field paths match A* optimal cost with 0 corner cuts, cold/warm findPath & 80-unit snapshot restore bit-identical, unload/board/teleport/replace spatial index exact`);
 }
 
 main().catch((e) => { console.error('FAIL', e.stack || e); process.exit(1); });

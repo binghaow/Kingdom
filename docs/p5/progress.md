@@ -1,102 +1,116 @@
-# P5 千兵规模进展（`gemini/p5-thousand-units`）
+# P5 第一阶段进展与确定性修复报告（`codex/p5-review-main-a9b8721`）
 
-基线提交：`9dd10ce`（`gemini/p4-lockstep-worker`，含 `main d1dfb30` + `codex/android-playtest 314672c` + P4 4c-2）。
-
-本阶段在不改变现有玩法、不新增 `index.html` `<script>` 标签、不破坏 4 份标准录像校验值与存档兼容性的前提下，完成 P5 核心数据结构、空间索引、同目标流场寻路、AI 计算预算与热路径去分配改造。
+基线：`main` `6019b3b`（已包含 P4 `9dd10ce` 及 Codex P4 审查修复）→ P5 第一阶段 cherry-pick `f4620f5` → Codex 审查 `dde9da7`（`docs/p5/review-a9b8721.md`）→ 本次确定性修复与完整实测。
 
 ---
 
-## 1. 已完成改造
+## 1. 针对 Codex 审查（`dde9da7`）两项 P1 确定性问题的修复
 
-### 1.1 TypedArray SoA 空间网格统一服务（`src/core/spatial.js`，打包进 `public/kingdom-commands.js`）
-- **`UnitSpatialGrid`（128 px 均匀网格）**：采用平铺 `Int32Array` 计数链表与 `Float64Array` 位置/半径列数组（按逆序插入保持严格升序单位索引）；取代原先每步分配大量临时数组与 Map 桶的碰撞/邻近查询，覆盖：
-  - `engine.js` `separateCrowd()`（逐对顺序与浮点结果 100% 逐位一致，`check-collision-grid.cjs` 100 场景通过）
-  - `engine.js` `walk()` 拥堵侧移判定（`isCrowded`）与 `sysBuildings()` 箭塔/要塞索敌（`nearestUnit`）
-  - `worlds.js` `sysMonsters()` / `sysWorlds()` 主城遇袭预警、`wildlands.js` `sysWildlife()`
-- **`RosterSpatialGrid`（256 px 均匀网格）**：`Float64Array` 坐标列 + `Int8Array` 阵营列 + `Int32Array` 链表，`findBestTarget()` 零临时对象、零排序扫描并严格保留原名册索引平局规则（`engine.js` `acquireAutoTarget()` / `autoTargetNear()`）。
-- **`BuildingSpatialGrid`（192 px 持久建筑空间网格）**：仅在 `s.buildings` 引用或长度变化时重建，缓存按建筑类型计算的包络半径（`siege.js` `buildingGrid()` / `buildingClear()` / `blockedBuildings()`）。
+### 1.1 寻路缓存冷热一致性（`public/engine.js`、`src/core/flow-field.js`）
+- **问题根因**：原 `findPath()` 在热缓存达到 16 次查询后从 `findPathAStar` 切换到 `FlowFieldCache` 逆向 Dijkstra；两者在等代价斜向路径上平局规则不同，且缓存热度不进存档/快照，导致相同序列化状态下冷、热实例生成不同路点（`check-p5-review.cjs` 复现：热 `(840, 888)` vs 冷 `(840, 840)`）。
+- **修复**：
+  - 移除 `engine.js` `findPath()` 按缓存热度切换寻路算法的分支，改为**纯结果缓存**：以不可变静态导航网格 `g` 为键的 `WeakMap(g -> Map)`（上限 4,096 条，开放目标格用整数键 `start * total + end`，阻塞目标格用 `start + ':' + tx + ',' + ty`），仅缓存 `findPathAStar()` 的精确返回结果；同时保留与 `findPathAStar()` 一致的 `pathRegions()` 不可达快速返回。
+  - `src/core/flow-field.js` 升级为精确整数八向代价（`ORTHO = 100000`, `DIAG = 141421`）与规范 `min(fwdDir)` 平局规则，供独立模块测试与未来 P5 第二阶段若引入显式版本化寻路算法时复用，但在本阶段不介入 `engine.js` 运行期路径选择。
+  - **保证**：缓存只影响速度、绝不改变路点；冷/热缓存与存档/锁步快照恢复后路径及状态校验和逐位一致，全部 4 份 60 s 标准录像与 3 份 `/consistency.html` 设备一致性录像零修改通过。
 
-### 1.2 同目标群体流场寻路（`src/core/flow-field.js` + `public/engine.js`）
-- **`FlowFieldCache`（`threshold: 16`, `window: 2 s`, `maxFields: 16`）**：
-  - 使用 `WeakMap` 绑定静态 `Uint8Array` 导航网格实例：建筑增删更换网格时自动失效，单位移动永不失效。
-  - 仅在 2 秒窗口内达到 16 次以上不同起点对同一目标格查询（高于全图逆向 Dijkstra 与单次 A* 的盈亏平衡点）时构建紧凑 `Int8Array` 方向场（每格 1 字节，严格遵守与 `engine.js` A* 相同的禁止斜穿墙角规则），后续任意起点以 `O(pathLength)` 零扩展回溯最优路径。
-  - 小股部队和 60 s 标准录像不触发多余全图搜索；1,005 单位 8 路推进场景仅构建 **7 张流场即命中 670 次路径追踪**。
-- **`engine.js` A* 堆优化**：`Heap` 改为可扩容 `Int32Array` / `Float64Array` 二叉堆，消除寻路过程中的数组分配与 GC。
+### 1.2 空间索引在卸载、装载、传送与原地替换后的有效性（`src/core/spatial.js`、`public/engine.js`、`public/empires.js`、`public/siege.js`、`public/campaign.js`）
+- **问题根因**：原 `unitGrid()` 仅检查 `_ticks` 与 `s.units.length`。命令队列（`drainCommands`）在 `wildlife`/`monsters` 之前、`engine.clock` 增加 `_ticks` 之前执行；运输船/飞艇卸载只修改 `embarkedOn` 与坐标、不改变数组长度与 `_ticks`，导致热索引漏掉刚卸载的单位（`check-p5-review.cjs` 复现：热 `null` vs 冷 `42`）。
+- **修复**：
+  - `UnitSpatialGrid` 新增 `id` / `cell` 列数组与 `ensure(units, defs, worldW, worldH, force)`：复用前在单次 TypedArray 循环中校验 `units` 引用、长度、世界尺寸及每个单位的活跃状态（`hp > 0 && !embarkedOn`）、`id` 与 128 px 网格格索引，任一变化立即重建。因此无论通过命令队列、`unload()`、`board()`、`freeSpawn()`、碰撞分离跨格推进还是外部直接修改状态，热索引都与同状态重建的冷索引 100% 一致。
+  - 同步在 `drainCommands`、`freeSpawn`、`board`、`unload`、`loadPassenger` 中调用 `invalidateUnitGrid()` 显式标记 `_unitGridDirty` 与 `_rosterGridDirty`。
+  - `BuildingSpatialGrid.ensure()` 增加建筑 `id / x / y / kind` 校验，覆盖同长度原地移动或替换建筑的边界。
+  - `RosterSpatialGrid.ensure()` 保持按步/名册版本/显式失效重建（保留 `AUTO_SCAN_SLACK = 64` 避免 `sysUnits` 内 96 次/步重复重建）。
 
-### 1.3 确定性地形分类器与步进快速通道（`public/siege.js` + `public/fortification.js` + `public/worlds.js`）
-- **`terrainClass(sea)`**：48 px 精确地形格分类（`0 = 内陆/内水完全通行`、`1 = 完全阻挡`、`2 = 边界回退精确 blockedTerrain`），在 9 张地图 × 10,000 随机点（共 90,000 点，含陆地与水域）上 100% 逐点一致，91.5% 点 O(1) 命中。
-- **`segmentInteriorFree()` 与无城墙快速通道**：在无城墙且步进起止外包矩形内所有 48 px 格均为 `0` 且覆盖的 192 px 建筑格为空时，数学保证整段无阻挡，跳过每 2 px 一次的 `blocked()` 采样循环；`fortification.js` 在无城墙时直接走 `workWalk()`，避免每步分配与刷新。
-- **`worlds.js`**：消除地形几何函数（`insideXY` / `island` / `bridge` / `water` / `rocky` / `sightBlockedXY`）中的 `{x, y}` 临时对象和 `Math.hypot`；`updateFog()` 避免每 0.5 s 重复拷贝未变化可见资源点；`view(team)` 改直循环减少 `.filter()` 与展开拷贝。
-
-### 1.4 确定性 AI 计算预算与热路径去分配
-- **`ai-humanlike.js`**：
-  - `aiHumanTurn()` 增加确定性每步 AI 预算：每步最多 1 个电脑座位执行 `aiDefend`、最多 1 个座位执行 `aiMicro`（同一步到期的其余座位自动顺延到 0.05 s 后的下一步执行），避免多方混战时所有 AI 同帧扫描。
-  - `aiLocalPower()` / `aiMicro()` / `aiDefend()` 增加包围盒与平方距离剪枝（行为逐位不变）。
-- **扁平化 `stat()` 与零无效重建**：
-  - `frontier-v40.js` 对 `speed` / `range` / `damage` / `armor` 四个高频键提供单层扁平快路径（经测试在 2,700 组 `(兵种 × 阵营 × 键)` 上与原 9 层 `super.stat()` 链 100% 一致，含国家/科技/学说/光环/气球/宝藏/buff/负重），并加 `O(1)` 英雄光环与气球存在标记。
-  - `engine.js` `sysCleanup()` 与 `empires.js` `sysEmpires()` 仅在实际存在死亡/耗尽实体时才替换 `s.units` / `s.buildings` / `s.nodes`，避免每步无意义重建 1,800+ 项 `byId()` Map 与 `BuildingSpatialGrid`。
-  - `commander.js` `sysFacingCapture` / `sysFacing` 改为复用 `Int32Array` / `Float64Array` 双指针归并；`direction.js` / `tactics.js` / `campaign.js` / `dynasties.js` 消除每步每单位的数组与对象分配。
+### 1.3 补充回归测试（`check-p5-spatial-flow.cjs`，不改动 `check-p5-review.cjs`）
+- `check-p5-review.cjs` 保持原样未改，作为独立审查复现测试直接通过。
+- `check-p5-spatial-flow.cjs` 新增：
+  - `coast_l` 24 次预热 vs 冷实例 20 组随机起点 `findPath()` 逐路点一致断言；
+  - 80 单位同目标群体 `NetworkSim` 锁步快照（`networkPersistent` → `networkHydrate`）热/冷对等体连续推进 80 步逐 20 步校验和与路径一致，以及单机 `serialize()` → `new K.Sim()` 热/冷一致性；
+  - 直接修改卸载、命令队列 `unload`（`drainCommands` 在 `engine.clock` 前执行）、装载（`board`）、传送（`+500 px`）、同长度原地单位替换与建筑替换后的空间索引及后续 30 步校验和一致。
 
 ---
 
-## 2. 实测数据与环境说明
+## 2. 本机实测性能报告（无跨机器估算）
 
-> **环境诚实标注**：以下均为**本机 Windows Node.js（v24.19.0）沙盒无渲染实测**。本机沙盒下持续高 CPU 会触发系统/沙盒调度限流，导致单进程 `hrtime` 墙钟时间比实际 CPU 耗时放大 5–10×；因此下面同时给出**不受调度暂停干扰的进程 CPU 耗时（`process.cpuUsage()` 总 CPU ÷ 步数）**，用于精确衡量 BEFORE（`9dd10ce`）与 AFTER（`gemini/p5-thousand-units`）的真实计算开销变化。**尚未在未限流参考 Linux 主机上跑完整 `release-check`，亦未做真机（iPhone / iPad / Safari / Android）验证。**
+### 2.1 测试环境
+- **CPU**：13th Gen Intel(R) Core(TM) i7-13620H（16 逻辑核，2918 MHz 基准）
+- **系统**：Windows `win32 x64`（`10.0.26200`），总内存 15.64 GB（测试时可用约 2.93 GB）
+- **运行时**：Node.js `v24.19.0`，Playwright 内置 Chromium（`chromium-1255`）
+- **说明**：以下全部为本机直接实测的墙钟耗时（ms），未使用跨机器换算或估算替代实测。
 
-### 2.1 BEFORE（`9dd10ce`）vs AFTER（P5）跨规模进程 CPU 耗时对比
+### 2.2 1,000 单位规模实测（目标：`mean ≤ 8 ms`、`p95 ≤ 16 ms`）
 
-场景：`scripts/perf/scale-1000.cjs` 同款配置（`coast_l`、5 国、8 路战斗编组对冲、迷雾开、AI 开，20 步 JIT 预热后统计 100 步；1,005 单位档统计 150 步；同进程交替加载基线 JS 与当前代码）：
+场景：`scripts/perf/scale-1000.cjs 600`（`coast_l`，5 国 × 200 单位 = 1,005 起始单位，分 8 路战斗编组对冲，迷雾开，AI 开，600 步 = 30 s 游戏时间）：
 
-| 实测单位数 | BEFORE CPU 均值 (ms/步) | AFTER CPU 均值 (ms/步) | CPU 提速 | CPU 降幅 | FlowField（构建 / 命中） |
-|---:|---:|---:|---:|---:|---|
-| 60 | 17.03 | **5.94** | **2.87×** | -65.1% | 0 / 0 |
-| 105 | 28.44 | **14.22** | **2.00×** | -50.0% | 0 / 0 |
-| 205 | 38.74 | **22.34** | **1.73×** | -42.3% | 6 / 128 |
-| 405 | 66.25 | **32.97** | **2.01×** | -50.2% | 6 / 344 |
-| **1,005** | **148.43** | **64.47** | **2.30×** | **-56.6%** | **7 / 670** |
+| 来源 | 样本 | 结束单位数 | mean (ms) | p50 (ms) | p95 (ms) | max (ms) | >40 ms（20 步后） | maxSteady (ms) | 校验和 | 是否达标 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `node scripts/perf/scale-1000.cjs 600` | 单次 600 步 | 842 | **18.69** | 17.49 | **24.55** | 451.83 | 2（全程 4） | 52.00 | `8e81efe5` | **未达标**（mean 超 2.34×，p95 超 1.53×） |
+| `npm run release-check`（P1 节） | 600 步 × 3 中位数 | 842 | **19.28** | 18.25 | **25.58** | 453.90 | 4（全程 6） | 54.38 | `8e81efe5`（3 次一致） | **未达标**（mean 超 2.41×，p95 超 1.60×） |
 
-- **规模扩展指数（205 → 1,005 单位，4.90× 单位数）**：CPU 均值 `22.34 → 64.47 ms`（2.89×，次线性约 `O(N^0.67)`）。
-- **1,005 单位 3 次独立运行确定性**：校验值 `23d7574a` × 3 **完全一致**。
-- **未限流参考机推算（估算，非直接实测）**：对照 `docs/p1-foundations.md` 在未限流参考机上记录的 `scale-1000` 基线均值 `22.0–22.3 ms`，按本次实测 2.30× CPU 降幅折算约 **~9.6 ms/步**（已大幅逼近 `≤ 8 ms` 均值预算；实际达标情况需在未限流主机上实测 `release-check` 确认）。
+- **400 单位档参考（同次 `release-check` 实测）**：
+  - `sim-scaling` 405 单位：`mean 8.63 ms`, `p50 7.53 ms`, `p95 12.32 ms`（55 → 405 单位增长指数 `meanMs 0.50`, `p95 0.35`, `collision 1.32`）。
+  - `late-game` 397 单位（600 步 × 3 中位数）：`mean 8.67 ms`, `p50 7.27 ms`, `p95 12.77 ms`, `>40 ms steady: 1`（`45df25f4`）。
 
-### 2.2 1,005 单位热路径调用次数变化（`profile-1000` 100 步）
-- `blocked()` 调用：`2,134 → 891 次/步`（**-58.2%**）
-- `findPathAStar()` 调用：`10.3 → 5.0 次/步`（**-51.5%**）
-- `gatherTick()` 调用：`1,005 → 165 次/步`（**-83.6%**，仅村民/蚂蚁进入）
-- `ai.humanlike`：在 100 步 1,005 单位剖面中已退出前 18 耗时系统（`< 0.68 ms/步`）
+### 2.3 1,005 单位各系统与热函数实际耗时分项（供 P5 第二阶段决策）
 
-### 2.3 寻路与卡住回归（Node `scripts/release/path-analysis.cjs`）
-- `battle200`（167 单位，40 s）：`stuck 0`，A* 扩展节点 `p50 = 0 / p95 = 7`
-- `siegeEnclosed`（76 单位，30 s）：`stuck 0`
-- `formation`（187 单位，70 s）：`stuck 0`
-- `opening`（75 单位，120 s）：`stuck 1`（`first-leg-obstructed`，与基线行为一致，无新增退化）
+测试口径：与 `scale-1000.cjs` 完全相同的初始局面（1,005 单位，20 步 JIT 预热后统计 200 步，开启 opt-in `sim.profileSystems(true)` 及 9 个实例方法计时包装；含插桩开销后整步 `instrumentedMeanMs = 17.22 ms`, `instrumentedP50 = 16.19 ms`, `instrumentedP95 = 24.46 ms`，原始 JSON 见 `docs/p5/review-fix-report.json`）：
+
+#### 按管线系统（Top 15）
+
+| 系统 | 均值 (ms/步) | 占比 | 最大 (ms) |
+|---|---:|---:|---:|
+| `units` | **10.436** | **60.6%** | 21.01 |
+| `collision` | **2.180** | **12.7%** | 9.16 |
+| `fog` | **0.839** | **4.9%** | 9.34 |
+| `buildings` | 0.597 | 3.5% | 2.09 |
+| `facing` | 0.382 | 2.2% | 0.85 |
+| `ai.turns` | 0.283 | 1.6% | 35.21 |
+| `wildlife` | 0.250 | 1.5% | 0.54 |
+| `ai.humanlike` | 0.239 | 1.4% | 4.86 |
+| `monsters+lastKnown` | 0.232 | 1.3% | 1.00 |
+| `work.facing` | 0.207 | 1.2% | 1.35 |
+| `boarding+bombs+stats` | 0.151 | 0.9% | 0.77 |
+| `trade+relics` | 0.143 | 0.8% | 0.27 |
+| `commands` | 0.110 | 0.6% | 11.64 |
+| `engineers+medicine+trade` | 0.099 | 0.6% | 0.42 |
+| `companions+ai.cooperation` | 0.099 | 0.6% | 2.07 |
+
+#### 按热点子函数（含子调用，inclusive）
+
+| 函数 | 均值 (ms/步) | 调用次数/步 | 说明 |
+|---|---:|---:|---|
+| `walk` | **7.901** | 712.8 | 含 `findPath`（2.889）与 `blocked`（1.940），其余约 3.07 ms 为多继承派发、步进、漂移/卡住检测与对象属性访问 |
+| `findPath` / `findPathAStar` | **2.889 / 2.723** | 8.7 / 7.1 | 纯 A* 寻路，移除非缓存纯流场后的实际寻路成本 |
+| `separateCrowd` | **2.176** | 1.0 | `UnitSpatialGrid` 碰撞分离（`collision` 系统主体） |
+| `blocked` | **1.940** | 1,097.6 | 靠近建筑/地形边界时的 2 px 步进采样 |
+| `acquireAutoTarget` | 0.879 | 834.1 | `RosterSpatialGrid` 索敌 |
+| `gatherTick` | 0.866 | 165.0 | 村民采集逻辑（含采集单位 `walk`） |
+| `updateFog` | 0.832 | 0.5 | 每步半个周期增量迷雾更新 |
+| `unitGrid` | 0.806 | 7.0 | 7 次/步的 `UnitSpatialGrid.ensure()` 实时校验与必要重建 |
+
+- **P5 第二阶段优化方向结论**：当前 1,005 单位单步约 18.7–19.3 ms，距 `≤ 8 ms` 目标仍差约 10–11 ms，核心集中在三块：
+  1. `units / walk`（~10.4 ms，占 60.6%）：其中纯 A* 占 ~2.7 ms（若引入**显式版本化的规范寻路算法 + 同目标流场**可压至 <0.5 ms，同时保持冷热一致与旧录像兼容）；其余 ~5 ms 在 `walk()` 多层继承调用（`fortification -> siege -> navigate -> engine`）与单位对象分散字段访问（完整 ECS/SoA 位置/状态列数组可继续压缩）。
+  2. `collision`（~2.2 ms，占 12.7%，增长指数 `1.32`）：主要在 `Math.hypot`、密集局部对排序与推挤时反复调用 `sim.blocked()`。
+  3. `unitGrid`（~0.8 ms）+ `fog`（~0.84 ms）+ 其余 30+ 管线系统遍历全量 `s.units`（合计 ~2.5 ms）：适合在 P5 第二阶段改用按类型分桶/活跃索引（如仅遍历英雄/工程师/运输船/飞行单位列表）避免每个系统扫 1,000 单位。
 
 ---
 
-## 3. 已通过的自动化验证
+## 3. 完整门禁验证结果（全部实跑于本机）
 
-| 检查 | 结果 | 说明 |
+| 命令 | 结果 | 摘要 / 报告 |
 |---|---|---|
-| `npm run build` | PASS | 生成 `public/kingdom-commands.js`（28.5 KiB）、`public/kingdom-core.js`（106.4 KiB）、`public/sim-worker.js`（733.7 KiB）及 `dist/` |
-| `check-browser-syntax.cjs` | PASS | 119 个浏览器 JS 语法通过 |
-| `check-core-bundle.cjs` | PASS | `public/` 与 `dist/` 包一致，零新增 `<script>` 标签 |
-| `check-artifact.cjs` | PASS | Worker 与静态资源、`/consistency.html` 清单通过 |
-| `check-p5-spatial-flow.cjs`（新增，已入 `check-all.cjs`） | PASS | 9 地图 90,000 随机点地形分类 100% 精确（91.5% O(1) 命中）、建筑空间网格 100% 精确、39 条流场路径与 A* 同最优代价且 0 穿角、网格失效正确 |
-| `check-collision-grid.cjs` | PASS | 100 组随机场景（80–600 单位）碰撞分离逐位一致 |
-| `stat()` 2,700 组合对照 | PASS | 全兵种/建筑 × 5 阵营（全科技/学说/宝藏/光环/气球/buff/哀悼）× 5 键逐位一致 |
-| `check-unit-intel.cjs` / `check-tech-intel.cjs` | PASS | 兵种克制与科技实测数值面板全部通过 |
-| `check-replay.cjs` | PASS | 全部 4 份标准 60 s 录像（`cliff_s-2p` / `coast_s-2p` / `lake_s-3p` / `straits-4p`）3+1 次回放与原录制校验值**逐位一致**，无需重录 fixture |
-| `check-stuck-units.cjs` | PASS | 全部 9 项卡住回归通过 |
-| `check-pipeline.cjs` | PASS | 43 系统管线无 `tick` 覆盖 |
-| `check-ai-commands.cjs` / `check-ai-humanlike.cjs` | PASS | AI 指令隔离、人类化 5 项测试与服务器式 hydrate 确定性全部通过 |
-| `check-netcode.cjs` | PASS | 8 项联机/导航缓存/精简视图/预测回归通过 |
-| `check-sim-worker.cjs --node-only` | PASS | 4 份录像主线程与 Worker 逐帧一致 |
-| `check-lockstep-worker.cjs` | PASS | 3 国 220 轮锁步 Worker 与主线程一致、快照恢复与错 hash 拒绝通过 |
+| `node check-p5-review.cjs` | **PASS** | `flow.samePath: true (firstDifferentIndex: -1)`，`unload: hotTarget 42 === coldTarget 42` |
+| `npm run build` | **PASS** | `kingdom-commands.js`（32.2 KiB）、`kingdom-core.js`（108.2 KiB）、`sim-worker.js`（738.1 KiB）、Worker 31 模块与 `dist/` |
+| `node check-all.cjs` | **PASS** | 全部 74 项回归检查（含 `check-p5-spatial-flow`、`check-p4-review`、`check-sim-worker` 含浏览器冒烟、`check-consistency-page` 手机/桌面 Chromium、`check-lockstep` / `worker` / `resilience` / `restore`）退出码 0 |
+| `node scripts/perf/scale-1000.cjs 600` | **完成（未达 8 ms 目标）** | `mean 18.69 ms`, `p50 17.49 ms`, `p95 24.55 ms`, `max 451.83 ms`, `over40Steady 2`, `checksum 8e81efe5` |
+| `node scripts/sim-worker/play-smoke.cjs` | **PASS** | `applyMsMean 0.37 ms`, `mismatches 0`, `fallback null`, `coast_s-2p` 浏览器 Worker 回放 `1200:1295b3dc` 一致 |
+| `node check-artifact.cjs` | **PASS** | `dist/client`、`consistency.html`、Worker 与 D1 清单、`dist` 核心包一致 |
+| `npm run release-check` | **WARN（0 FAIL）** | 5 PASS / 3 INFO / 2 WARN / 0 FAIL（1737 s）；完整报告：[2026-11-29-dde9da7.md](../release-reports/2026-11-29-dde9da7.md) 与 `.json`（2 条 WARN 为跨平台基线 win32/v24 vs linux/v22 与 1,005 单位 >40 ms 步记录项） |
 
 ---
 
-## 4. 未验证项与后续留项
+## 4. 隔离范围、合规与未验证项
 
-1. **未在未限流中端机实测 `scale-1000` 绝对耗时**：需在未限流主机上运行 `node scripts/perf/scale-1000.cjs 600` 与完整 `release-check` 确认是否已直接压进 `mean ≤ 8 ms, p95 ≤ 16 ms`；若未限流主机仍在 `8–10 ms`，下一步热点已定位在 `walk()` 剩余的步进编排（占总 CPU 约 44%，可做完整 ECS/SoA 单位位置与状态数组以彻底消除对象字段随机访问与 GC）。
-2. **完整 `check-all.cjs`、真机与跨引擎一致性未测**：Safari / iPhone / iPad / Android 真机（`/consistency.html`）未测；Android 单机试玩静态目录若重新打包 APK 需先执行 `npm run android:prepare`。
-3. **合规影响**：无新增权限、无新增第三方依赖、无新增网络请求或数据采集。
+- **范围隔离**：仅在 `codex/p5-review-main-a9b8721`（基于 `main 6019b3b`）上修复；保留 `main` 全部 P4 审查修复（`src/sim/frames.js`、`src/sim/host.js`、`src/net/worker-lockstep.js`、`src/net/saves.js`、`public/network-ui.js` 零改动），未合并 `gemini/p5-thousand-units`，未带入 `314672c` 的 Android/dashboard 草稿；未推 `main`、未部署。
+- **合规影响**：无新增权限、无新增第三方依赖、无新增网络请求或数据采集。
+- **仍未验证项**：真机（iPhone / iPad Safari `/consistency.html` 与 `?perf=1` 帧率/发热/内存）、Linux 参考机重建基线后的跨提交性能对比、线上 Cloudflare Worker / D1 实网联机。

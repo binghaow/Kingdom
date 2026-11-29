@@ -143,10 +143,15 @@
             this.count = 0;
             this.cols = 0;
             this.rows = 0;
+            this.worldW = 0;
+            this.worldH = 0;
+            this.ref = null;
             this.maxRadius = 0;
             this.x = null;
             this.y = null;
             this.r = null;
+            this.id = null;
+            this.cell = null;
             this.team = null;
             this.alive = null;
             this.next = null;
@@ -161,6 +166,8 @@
             this.x = new Float64Array(cap);
             this.y = new Float64Array(cap);
             this.r = new Float32Array(cap);
+            this.id = new Int32Array(cap);
+            this.cell = new Int32Array(cap);
             this.team = new Int8Array(cap);
             this.alive = new Uint8Array(cap);
             this.next = new Int32Array(cap);
@@ -174,6 +181,8 @@
             if (!this.head || this.head.length < need) this.head = new Int32Array(need);
             this.cols = cols;
             this.rows = rows;
+            this.worldW = worldW;
+            this.worldH = worldH;
           }
           /* Builds the flat SoA columns and cell linked lists from `units` in O(N), zero allocations in steady state. */
           rebuild(units, defs, worldW, worldH) {
@@ -181,13 +190,14 @@
             this.ensureCap(n);
             this.ensureGrid(worldW, worldH);
             const cols = this.cols, rows = this.rows, total = cols * rows, cs = this.cellSize;
-            const head = this.head, next = this.next, x = this.x, y = this.y, r = this.r, team = this.team, alive22 = this.alive;
+            const head = this.head, next = this.next, x = this.x, y = this.y, r = this.r, id = this.id, cell = this.cell, team = this.team, alive22 = this.alive;
             head.fill(-1, 0, total);
             let maxR = 0;
             for (let i = n - 1; i >= 0; i--) {
               const u = units[i];
-              if (u.hp <= 0 || u.embarkedOn) {
+              if (!u || u.hp <= 0 || u.embarkedOn) {
                 alive22[i] = 0;
+                cell[i] = -1;
                 continue;
               }
               const rad = defs[u.kind]?.r || 0;
@@ -197,6 +207,7 @@
               x[i] = ux;
               y[i] = uy;
               r[i] = rad;
+              id[i] = u.id;
               team[i] = u.team;
               let cx = Math.floor(ux / cs) + 1;
               let cy = Math.floor(uy / cs) + 1;
@@ -205,11 +216,48 @@
               if (cy < 0) cy = 0;
               else if (cy >= rows) cy = rows - 1;
               const ci = cy * cols + cx;
+              cell[i] = ci;
               next[i] = head[ci];
               head[ci] = i;
             }
+            this.ref = units;
             this.count = n;
             this.maxRadius = maxR;
+          }
+          /* Ensures bucket membership matches live `units` state (including unload/board/teleport/death/in-place replacement).
+             Guarantees identical query results to a freshly rebuilt cold grid from the same serialized state. */
+          ensure(units, defs, worldW, worldH, force = false) {
+            const n = units.length;
+            if (force || !this.head || this.ref !== units || this.count !== n || this.worldW !== worldW || this.worldH !== worldH) {
+              this.rebuild(units, defs, worldW, worldH);
+              return this;
+            }
+            const cols = this.cols, rows = this.rows, cs = this.cellSize;
+            const alive22 = this.alive, ids = this.id, cells = this.cell;
+            for (let i = 0; i < n; i++) {
+              const u = units[i];
+              const act = u && u.hp > 0 && !u.embarkedOn ? 1 : 0;
+              if (act !== alive22[i]) {
+                this.rebuild(units, defs, worldW, worldH);
+                return this;
+              }
+              if (!act) continue;
+              if (u.id !== ids[i]) {
+                this.rebuild(units, defs, worldW, worldH);
+                return this;
+              }
+              let cx = Math.floor(u.x / cs) + 1;
+              let cy = Math.floor(u.y / cs) + 1;
+              if (cx < 0) cx = 0;
+              else if (cx >= cols) cx = cols - 1;
+              if (cy < 0) cy = 0;
+              else if (cy >= rows) cy = rows - 1;
+              if (cy * cols + cx !== cells[i]) {
+                this.rebuild(units, defs, worldW, worldH);
+                return this;
+              }
+            }
+            return this;
           }
           /* Exact replacement for engine.js separateCrowd(): visits every overlapping pair (i < j) in strict ascending (i, j) order. */
           separateCrowd(sim, units, defs, worldW, worldH) {
@@ -347,13 +395,18 @@
             this.cap = 0;
             this.cols = 0;
             this.rows = 0;
+            this.worldW = 0;
+            this.worldH = 0;
             this.count = 0;
+            this.ref = null;
             this.x = null;
             this.y = null;
+            this.id = null;
+            this.cell = null;
             this.team = null;
             this.next = null;
-            this.head = null;
             this.cand = null;
+            this.head = null;
             this.time = -1;
             this.gen = -1;
             this.n = -1;
@@ -365,6 +418,8 @@
             this.cap = cap;
             this.x = new Float64Array(cap);
             this.y = new Float64Array(cap);
+            this.id = new Int32Array(cap);
+            this.cell = new Int32Array(cap);
             this.team = new Int8Array(cap);
             this.next = new Int32Array(cap);
             this.cand = new Int32Array(cap);
@@ -377,19 +432,22 @@
             if (!this.head || this.head.length < need) this.head = new Int32Array(need);
             this.cols = cols;
             this.rows = rows;
+            this.worldW = worldW;
+            this.worldH = worldH;
           }
           rebuild(roster, worldW, worldH, time, gen) {
             const n = roster.length;
             this.ensureCap(n);
             this.ensureGrid(worldW, worldH);
             const cols = this.cols, rows = this.rows, cs = this.cellSize;
-            const head = this.head, next = this.next, x = this.x, y = this.y, team = this.team;
+            const head = this.head, next = this.next, x = this.x, y = this.y, id = this.id, cell = this.cell, team = this.team;
             head.fill(-1, 0, cols * rows);
             for (let i = n - 1; i >= 0; i--) {
               const c = roster[i];
               const cx0 = c.x, cy0 = c.y;
               x[i] = cx0;
               y[i] = cy0;
+              id[i] = c.id;
               team[i] = c.team;
               let gx = Math.floor(cx0 / cs) + 1;
               let gy = Math.floor(cy0 / cs) + 1;
@@ -398,13 +456,22 @@
               if (gy < 0) gy = 0;
               else if (gy >= rows) gy = rows - 1;
               const ci = gy * cols + gx;
+              cell[i] = ci;
               next[i] = head[ci];
               head[ci] = i;
             }
+            this.ref = roster;
             this.count = n;
             this.time = time;
             this.gen = gen;
             this.n = n;
+          }
+          ensure(roster, worldW, worldH, time, gen, force = false) {
+            const n = roster.length;
+            if (force || !this.head || this.ref !== roster || this.time !== time || this.gen !== gen || this.n !== n || this.worldW !== worldW || this.worldH !== worldH) {
+              this.rebuild(roster, worldW, worldH, time, gen);
+            }
+            return this;
           }
           /* Returns matching roster entries sorted in ascending roster order (compatible with autoTargetNear callers). */
           querySorted(roster, px, py, radius) {
@@ -476,16 +543,36 @@
             this.cellSize = cellSize;
             this.cols = 0;
             this.rows = 0;
+            this.worldW = 0;
+            this.worldH = 0;
             this.ref = null;
             this.len = -1;
             this.profile = null;
             this.cells = null;
+            this.snapId = null;
+            this.snapX = null;
+            this.snapY = null;
+            this.snapKind = null;
             this.bbByKind = /* @__PURE__ */ new Map();
           }
           ensure(buildings, defs, profiles, worldW, worldH) {
-            if (this.ref === buildings && this.len === buildings.length && this.profile === profiles && this.cells) return this;
+            const n = buildings.length;
+            if (this.ref === buildings && this.len === n && this.profile === profiles && this.worldW === worldW && this.worldH === worldH && this.cells) {
+              let same = true;
+              const sid2 = this.snapId, sx2 = this.snapX, sy2 = this.snapY, sk2 = this.snapKind;
+              for (let i = 0; i < n; i++) {
+                const b = buildings[i];
+                if (b.id !== sid2[i] || b.x !== sx2[i] || b.y !== sy2[i] || b.kind !== sk2[i]) {
+                  same = false;
+                  break;
+                }
+              }
+              if (same) return this;
+            }
             this.ref = buildings;
-            this.len = buildings.length;
+            this.len = n;
+            this.worldW = worldW;
+            this.worldH = worldH;
             if (this.profile !== profiles) {
               this.profile = profiles;
               this.bbByKind.clear();
@@ -495,9 +582,17 @@
             const rows = Math.ceil(worldH / cs) + 2;
             this.cols = cols;
             this.rows = rows;
+            const sid = !this.snapId || this.snapId.length < n ? this.snapId = new Int32Array(Math.max(64, n)) : this.snapId;
+            const sx = !this.snapX || this.snapX.length < n ? this.snapX = new Float64Array(Math.max(64, n)) : this.snapX;
+            const sy = !this.snapY || this.snapY.length < n ? this.snapY = new Float64Array(Math.max(64, n)) : this.snapY;
+            const sk = this.snapKind = new Array(n);
             const cells = /* @__PURE__ */ new Map();
-            for (let i = 0; i < buildings.length; i++) {
+            for (let i = 0; i < n; i++) {
               const b = buildings[i];
+              sid[i] = b.id;
+              sx[i] = b.x;
+              sy[i] = b.y;
+              sk[i] = b.kind;
               const bb = this.bound(b.kind, defs, profiles);
               const x0 = Math.max(0, Math.floor((b.x - bb) / cs) + 1);
               const x1 = Math.min(cols - 1, Math.floor((b.x + bb) / cs) + 1);
@@ -539,8 +634,9 @@
         var DX = [1, -1, 0, 0, 1, -1, 1, -1];
         var DY = [0, 0, 1, -1, 1, 1, -1, -1];
         var OPP = [1, 0, 3, 2, 7, 6, 5, 4];
-        var DIAG = 1.4142135623730951;
-        var INF = 1e30;
+        var ORTHO = 1e5;
+        var DIAG = 141421;
+        var INF = 2147483647;
         var MinHeap = class {
           constructor() {
             this.ids = [];
@@ -639,7 +735,7 @@
           build(g, cols, rows, goalCell) {
             const total = cols * rows;
             if (!this.scratch || this.scratch.dist.length !== total) {
-              this.scratch = { dist: new Float32Array(total), closed: new Uint32Array(total), epoch: 0 };
+              this.scratch = { dist: new Int32Array(total), closed: new Uint32Array(total), epoch: 0 };
             }
             const sc = this.scratch;
             sc.epoch = sc.epoch >= 4294967294 ? 1 : sc.epoch + 1;
@@ -664,12 +760,14 @@
                 const nb = ny * cols + nx;
                 if (g[nb] || closed[nb] === epoch) continue;
                 if (dx && dy && (g[y * cols + nx] || g[ny * cols + x])) continue;
-                const nd = base + (dx && dy ? DIAG : 1);
-                const prev = dist[nb];
-                if (nd < prev - 1e-6) {
+                const nd = base + (dx && dy ? DIAG : ORTHO);
+                const prev = dist[nb], fwd = OPP[i];
+                if (nd < prev) {
                   dist[nb] = nd;
-                  dir[nb] = OPP[i];
+                  dir[nb] = fwd;
                   heap.push(nb, nd);
+                } else if (nd === prev && fwd < dir[nb]) {
+                  dir[nb] = fwd;
                 }
               }
             }
@@ -1217,18 +1315,19 @@
           }
           separateCrowd() {
             const g = this._unitGrid || (this._unitGrid = new Commands.UnitSpatialGrid(128));
-            this._unitGridTick = this._ticks || 0;
+            this._unitGridDirty = false;
             return g.separateCrowd(this, this.s.units, D, MAP.width, MAP.height);
+          }
+          invalidateUnitGrid() {
+            this._unitGridDirty = true;
+            this._rosterGridDirty = true;
           }
           unitGrid(force = false) {
             let g = this._unitGrid;
             if (!g) g = this._unitGrid = new Commands.UnitSpatialGrid(128);
-            const t = this._ticks || 0;
-            if (force || this._unitGridTick !== t || g.count !== this.s.units.length) {
-              g.rebuild(this.s.units, D, MAP.width, MAP.height);
-              this._unitGridTick = t;
-            }
-            return g;
+            const dirty = force || !!this._unitGridDirty;
+            this._unitGridDirty = false;
+            return g.ensure(this.s.units, D, MAP.width, MAP.height, dirty);
           }
           buildingClear(x, y, pad) {
             const bs = this.s.buildings;
@@ -1262,23 +1361,26 @@
               u.x = best.x;
               u.y = best.y;
               u.path = [];
+              this._unitGridDirty = true;
             }
           }
-          /* v44: units ordered together repath in the same step; an A* result depends only on the grid, the start cell and the goal cell (or the exact
-             goal point when that cell is blocked), so identical queries share it. Grids are never edited after they are built (a change builds a new
-             array), so P0 keeps results for up to 2 s of game time per grid: a group whose paths the per-step budget spreads over several steps still
-             shares them. Callers get fresh waypoint objects. */
+          /* P5 cache-pure path memo: static grids are immutable (replaced on any building/terrain change), so findPathAStar is a pure
+             function of (grid, startCell, goalCell/exactBlockedGoal). Caching exact A* outputs per grid identity guarantees bit-identical
+             waypoints regardless of warm/cold cache history or snapshot restore — no algorithm switching based on cache warmth. */
           findPath(u, tx, ty) {
             const g = this.getGrid(u), cell = MAP.cell, cols = MAP.width / cell, rows = MAP.height / cell, sx = clamp(Math.floor(u.x / cell), 0, cols - 1), sy = clamp(Math.floor(u.y / cell), 0, rows - 1), ex = clamp(Math.floor(tx / cell), 0, cols - 1), ey = clamp(Math.floor(ty / cell), 0, rows - 1);
             if (!this.s) return Sim.prototype.findPathAStar.call(this, u, tx, ty);
-            let memo = this._pathMemo;
-            if (!memo || memo.g !== g || memo.cols !== cols || this.s.time < memo.time || this.s.time - memo.time > 2) memo = this._pathMemo = { time: this.s.time, g, cols, map: /* @__PURE__ */ new Map() };
-            const key = sy * cols + sx + ":" + (g[ey * cols + ex] ? tx + "," + ty : ey * cols + ex), hit = memo.map.get(key);
+            const byGrid = this._pathMemoByGrid || (this._pathMemoByGrid = /* @__PURE__ */ new WeakMap());
+            let memo = byGrid.get(g);
+            if (!memo || memo.cols !== cols || memo.rows !== rows) {
+              memo = { cols, rows, map: /* @__PURE__ */ new Map() };
+              byGrid.set(g, memo);
+            }
+            const start = sy * cols + sx, end = ey * cols + ex, total = cols * rows, key = g[end] ? start + ":" + tx + "," + ty : start * total + end, hit = memo.map.get(key);
             if (hit) {
               if (getPerfSink()) this._perfPathExpanded = 0;
               return hit.map((p) => ({ x: p.x, y: p.y }));
             }
-            const start = sy * cols + sx, end = ey * cols + ex;
             if (!g[end] && start !== end && !g[start]) {
               const regions = pathRegions(g, cols, rows);
               if (regions[start] !== regions[end]) {
@@ -1286,16 +1388,9 @@
                 memo.map.set(key, []);
                 return [];
               }
-              const ff = this._flowFields || (this._flowFields = new Commands.FlowFieldCache({ threshold: 16, window: 2, maxFields: 16 }));
-              const dir = ff.acquire(g, cols, rows, end, this.s.time);
-              if (dir) {
-                if (getPerfSink()) this._perfPathExpanded = 0;
-                const path2 = ff.trace(dir, cols, cell, start, end);
-                memo.map.set(key, path2.map((p) => ({ x: p.x, y: p.y })));
-                return path2;
-              }
             }
             const path = (this.findPathAStar || Sim.prototype.findPathAStar).call(this, u, tx, ty);
+            if (memo.map.size >= 4096) memo.map.delete(memo.map.keys().next().value);
             memo.map.set(key, path.map((p) => ({ x: p.x, y: p.y })));
             return path;
           }
@@ -1555,8 +1650,9 @@
             const s = this.s, R = this.autoTargetRoster;
             let G = this._rosterGrid;
             if (!G) G = this._rosterGrid = new Commands.RosterSpatialGrid(256);
-            if (G.time !== s.time || G.gen !== this._rosterGen || G.n !== R.length) G.rebuild(R, MAP.width, MAP.height, s.time, this._rosterGen);
-            return G;
+            const dirty = !!this._rosterGridDirty;
+            this._rosterGridDirty = false;
+            return G.ensure(R, MAP.width, MAP.height, s.time, this._rosterGen, dirty);
           }
           autoTargetNear(u, radius) {
             return this.rosterGrid().querySorted(this.autoTargetRoster, u.x, u.y, radius + AUTO_SCAN_SLACK);
@@ -1991,7 +2087,11 @@
           pipeGen++;
         }
         const drainSystem = { name: "commands", kind: "pre", depth: -1, fn() {
-          if (this.s.commandQueue?.length && !this.s.ended && !this._aiPhase) this.drainCommands();
+          if (this.s.commandQueue?.length && !this.s.ended && !this._aiPhase) {
+            this.drainCommands();
+            this._unitGridDirty = true;
+            this._rosterGridDirty = true;
+          }
         } };
         function pipelineFor(Ctor) {
           const own = Object.prototype.hasOwnProperty.call(Ctor, "__pipeline") ? Ctor.__pipeline : null;
@@ -2475,6 +2575,7 @@
               count++;
             }
             ship.cargo = this.s.units.filter((u) => u.embarkedOn === ship.id).map((u) => u.id);
+            if (count) this.invalidateUnitGrid?.();
             return count ? "已装载 " + count + " 名单位（" + used + "/6 人口）" : used >= 6 ? "船舱已满" : "让陆军或村民靠近运输船后再装载";
           }
           unload(ship) {
@@ -2493,6 +2594,7 @@
               u.disengageUntil = this.s.time + 3;
             }
             ship.cargo = [];
+            this.invalidateUnitGrid?.();
             return "已卸载 " + cargo.length + " 名单位";
           }
           /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
@@ -4700,11 +4802,8 @@
             return !!(this.sea(u) ? !K2.worldWater(this.world, x, y) || u?.kind === "carrier" && !K2.carrierWaterClear?.(this.world, x, y) || K2.worldBridge?.(this.world, x, y, 36) : K2.worldWater(this.world, x, y) && !K2.worldBridge?.(this.world, x, y) || K2.worldRocky(this.world, x, y));
           }
           buildingGrid() {
-            const bs = this.s.buildings, g = this._bldGrid;
-            if (g && g.ref === bs && g.len === bs.length && g.cells) return g;
-            const P0 = artProfiles();
-            const ng = g || (this._bldGrid = new Commands.BuildingSpatialGrid(192));
-            return ng.ensure(bs, D, P0, this.world?.width || M.width, this.world?.height || M.height);
+            const P0 = artProfiles(), ng = this._bldGrid || (this._bldGrid = new Commands.BuildingSpatialGrid(192));
+            return ng.ensure(this.s.buildings, D, P0, this.world?.width || M.width, this.world?.height || M.height);
           }
           buildingClear(x, y, pad) {
             const g = this.buildingGrid(), list = g.at(x, y);
@@ -4897,6 +4996,7 @@
                   u.repath = 0;
                   this.pathFailures?.delete(u.id);
                   this.pathGoals?.delete(u.id);
+                  this.invalidateUnitGrid?.();
                   return;
                 }
               }
@@ -4907,6 +5007,7 @@
               if (town) {
                 u.x = town.x;
                 u.y = town.y;
+                this.invalidateUnitGrid?.();
               }
             }
           }
@@ -5233,6 +5334,7 @@
               count++;
             }
             ship.cargo = this.s.units.filter((u) => u.embarkedOn === ship.id).map((u) => u.id);
+            if (count) this.invalidateUnitGrid?.();
             return count ? "已装载 " + count + " 名单位（" + used + "/" + cap + " 人口）" : "让陆军靠近飞艇后再装载";
           }
           unload(ship) {
@@ -6286,6 +6388,7 @@
             u.x = ship.x;
             u.y = ship.y;
             ship.cargo = this.s.units.filter((v) => v.embarkedOn === ship.id).map((v) => v.id);
+            this.invalidateUnitGrid?.();
             return true;
           }
           unload(ship) {
