@@ -1,0 +1,22 @@
+'use strict';
+// Review boundary checks: optimization caches must not change results after a save/snapshot restores identical state.
+const assert=require('node:assert/strict'),fs=require('node:fs'),K=require('./public/engine.js');
+K.map.width=20*48;K.map.height=20*48;
+const grid=new Uint8Array(400),make=()=>({s:{time:1},getGrid:()=>grid,findPathAStar:K.Sim.prototype.findPathAStar});
+const warm=make(),cold=make(),path=(sim,x,y)=>K.Sim.prototype.findPath.call(sim,{x:x*48+24,y:y*48+24},18*48+24,18*48+24);
+for(let i=0;i<16;i++)path(warm,i+1,1);
+const a=path(warm,1,2),b=path(cold,1,2),different=a.findIndex((p,i)=>JSON.stringify(p)!==JSON.stringify(b[i]));
+const hot={s:{units:[{id:42,kind:'infantry',team:1,hp:100,x:264,y:264,embarkedOn:7}]},_ticks:3};
+K.Sim.prototype.unitGrid.call(hot);
+hot.s.units[0].embarkedOn=null;
+const restored={s:JSON.parse(JSON.stringify(hot.s)),_ticks:3};
+const nearest=sim=>K.Sim.prototype.unitGrid.call(sim).nearestUnit(sim.s.units,264,264,100,()=>true,0)?.id??null;
+const hotTarget=nearest(hot),coldTarget=nearest(restored);
+const result={flow:{sameSerializedState:JSON.stringify(warm.s)===JSON.stringify(cold.s),samePath:JSON.stringify(a)===JSON.stringify(b),firstDifferentIndex:different,warmWaypoint:a[different],coldWaypoint:b[different]},unload:{sameSerializedState:JSON.stringify(hot.s)===JSON.stringify(restored.s),hotTarget,coldTarget}};
+fs.mkdirSync('.local/p5-review',{recursive:true});fs.writeFileSync('.local/p5-review/review-boundaries.json',JSON.stringify(result,null,2));
+console.log(JSON.stringify(result,null,2));
+const failures=[];
+if(!result.flow.samePath)failures.push('P1: cold/warm flow cache produces different paths from identical serialized state');
+if(hotTarget!==coldTarget)failures.push('P1: unload leaves a warm unit grid inconsistent with the same restored state');
+assert.deepEqual(failures,[],failures.join('\n'));
+console.log('PASS P5 cache purity and unload-index snapshot boundaries');
