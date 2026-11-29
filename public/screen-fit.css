@@ -58,8 +58,8 @@ body.unit-intel-on.commands-collapsed footer .army{grid-template-columns:repeat(
 }
 @media(max-width:760px) and (orientation:portrait){
  body.unit-intel-on:not(.commands-collapsed) footer{grid-template-rows:150px minmax(0,1fr)!important}
- body.unit-intel-on.commands-collapsed footer{height:176px!important;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) 44px!important}
- body.unit-intel-on.commands-collapsed footer .selection{grid-template-columns:minmax(0,1fr);grid-template-rows:22px minmax(0,1fr);gap:3px!important}
+ body.unit-intel-on.commands-collapsed footer{height:auto!important;max-height:min(220px,38dvh);grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto 44px!important}
+ body.unit-intel-on.commands-collapsed footer .selection{height:auto!important;max-height:min(144px,calc(38dvh - 66px))!important;grid-template-columns:minmax(0,1fr);grid-template-rows:22px minmax(0,1fr);gap:3px!important}
  body.unit-intel-on.commands-collapsed footer .selection>div:not(.portrait):not(#unit-intel):not(#unit-stat-bar){grid-column:1;grid-row:1}
  body.unit-intel-on.commands-collapsed footer #unit-intel{grid-column:1;grid-row:2}
  body.unit-intel-on.commands-collapsed footer .army{grid-column:1!important;grid-row:2!important}
