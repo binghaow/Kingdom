@@ -15,7 +15,7 @@ The supplied iPad photograph shows a detached combat-stat strip above the footer
 - Target card previously started at 22 px, within the 62 px desktop header. It now starts below the header. Resource numbers use high-contrast tabular system-font text on a solid background. This is a source-level overlap correction, not proof that every blur visible in the photograph has been explained.
 - Scope is DOM/CSS only; no simulation, commands, saves, network or game balance changed. No assets, SDKs, collection or new store-compliance dependencies introduced.
 
-CSS dimensions (implementation choices, **not measured device results**): collapsed unit footer 100 px in landscape/tablet/desktop, 176 px on portrait phones; short-landscape expanded unit footer 164 px. Mixed selections retain their type chips and focus control. Existing army/fleet/idle-worker shortcuts retain their 88 px minimum widths. These layouts require visual acceptance before release.
+CSS dimensions (implementation choices, **not measured device results**): collapsed unit footer 100 px in landscape/tablet/desktop; portrait height follows content with a cap of min(220 px, 38dvh); short-landscape expanded unit footer 164 px. Mixed selections retain their type chips and focus control. Existing army/fleet/idle-worker shortcuts retain their 88 px minimum widths. These layouts require visual acceptance before release.
 
 ## Validation
 
@@ -27,10 +27,12 @@ CSS dimensions (implementation choices, **not measured device results**): collap
 - `node check-locales.cjs`: PASS 5 checks.
 - Both changed CSS files parse with esbuild 0.28.2, zero warnings.
 - `node check-browser-syntax.cjs`: PASS syntax for 118 browser JavaScript files.
-- Supported IAB preview: connection refused/timeouts at local ports 18868/18869. No actual post-change screenshots or geometry measurements obtained.
+- Supported IAB preview initially timed out. On 2026-11-29 the 18869 tab eventually loaded: sandbox game started, army shortcut selected four units (two kinds). Screenshot and read-only DOM probe at **actual 602x883** showed stats/groups inside the footer (`position:static`), all three shortcuts **188x44 px**, and visible high-contrast resources. The first collapsed footer was 176 px tall with unnecessary empty space; commit `9ccedd7` changed portrait height to content-driven sizing. That last sizing change is not visually verified.
+- A requested 1180x820 override affected the existing live-site tab, not the background local tab. This was detected by reading actual dimensions on both pages; the override was reset. **Do not count this as an iPad test.** No live game state was changed.
+- Browser automation subsequently failed with repeated `service_info` timeouts, including after a runtime reset. Further visual QA stopped. The observed screenshot was displayed by the tool but was not saved as a durable file.
 - Automatic approval rejected binding an unrelated Chrome window because it contained Gmail; no mail was read and that path was stopped.
 - Phone 360x780 / 393x852 / 852x393, iPad 1180x820, desktop 1280x720: Chinese/English, expanded/collapsed, single/mixed/worker/fleet selections, shortcuts, detail dialog, minimap interaction and safe areas all **unverified**.
 - No frame-time or real-device performance measurement obtained. No per-frame instrumentation added; the change removes one UI ResizeObserver. This does not establish a measured performance improvement.
-- Full `check-all`, artifact and release-check gates not run. No merge, push or deployment performed.
+- Fast release-gate found no passing report for identical UI code. Full ordered validation started; Windows CRLF checkout first triggered the exact core-bundle check, then rebuilding the core bundles fixed it. On rerun, browser syntax, core bundle, all four standard recordings and deterministic re-recording passed. Full `check-all` is still running; artifact and full release-check have not yet run. No merge, push or deployment performed.
 
-Working copy: `frontier-p5-review`, branch `codex/hud-selection-readability`, based on local `github/main` 6019b3b. Fetch failed (DNS), so latest remote state could not be confirmed. The dirty P5 review worktree and original Android/P5 branch were left untouched.
+Working copy: `frontier-p5-review`, branch `codex/hud-selection-readability`, based on `github/main` 6019b3b. Fetch initially failed (DNS), then succeeded during the publish attempt and confirmed main remains 6019b3b. The dirty P5 review worktree and original Android/P5 branch were left untouched. Original public Site remains version 74; the Sites source mirror was opened at 06600f02 and only the three UI files plus this report were prepared, without push or deployment.
