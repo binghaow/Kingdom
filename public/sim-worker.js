@@ -1374,7 +1374,7 @@
               if (k === "carrier") {
                 carriers.push(u);
                 air.push(u);
-              } else if (k === "airwing" || k === "gunship" || k === "bomber") air.push(u);
+              } else if (k === "airwing" || k === "gunship" || k === "bomber" || k === "scoutballoon") air.push(u);
               if (k === "transport") transports.push(u);
               if (k === "engineer") engineers.push(u);
               if (k === "siegewagon") siegeWagons.push(u);
@@ -1712,6 +1712,12 @@
           }
           acquireAutoTarget(u) {
             const s = this.s;
+            let state = this.autoTargets.get(u);
+            if (!state) {
+              state = { targetId: null, scanAt: 0, anchor: null, ignoredId: null, ignoredAnchor: null };
+              this.autoTargets.set(u, state);
+            }
+            if (!state.targetId && s.time < state.scanAt) return null;
             let radius, radius2;
             const need = () => {
               if (radius === void 0) {
@@ -1719,11 +1725,6 @@
                 radius2 = radius * radius;
               }
             };
-            let state = this.autoTargets.get(u);
-            if (!state) {
-              state = { targetId: null, scanAt: 0, anchor: null, ignoredId: null, ignoredAnchor: null };
-              this.autoTargets.set(u, state);
-            }
             let target = state.targetId ? this.byId(state.targetId) : null;
             if (state.targetId && (!target || target.hp <= 0 || target.embarkedOn || this.canTarget?.(u, target) === false)) state.scanAt = 0;
             if (target && target.hp > 0 && !target.embarkedOn && this.canTarget?.(u, target) !== false && this.autoTargetReachable(u, target)) {
@@ -4846,18 +4847,9 @@
             const w = this.world;
             if (!w || this._navRoom) return;
             const lakesLen = w.lakes?.length || 0, cliffsLen = w.cliffs?.length || 0, dryLen = w.dryCells?.length || 0;
-            let needSea = false;
-            for (let i = 0; i < this.s.units.length; i++) if (this.sea(this.s.units[i])) {
-              needSea = true;
-              break;
-            }
-            if (!needSea) {
-              for (let i = 0; i < this.s.buildings.length; i++) if (this.s.buildings[i].kind === "dock") {
-                needSea = true;
-                break;
-              }
-            }
-            const domains = needSea ? [false, true] : [false];
+            let seaCount = 0;
+            for (let i = 0; i < this.s.units.length; i++) if (this.sea(this.s.units[i]) && ++seaCount >= 24) break;
+            const domains = seaCount >= 24 ? [false, true] : [false];
             for (const sea of domains) {
               const c = sea ? this._seaTerrain : this._landTerrain;
               if (!(c && c.w === w)) {
@@ -5633,7 +5625,92 @@
           }
           walk(u, p, stop, dt) {
             const wl = this.wallList();
-            if (!wl.length) return this.workWalk(u, p, stop, dt);
+            if (!wl.length) {
+              const path = u.path, pb = this._pathBudget;
+              if (path && path.length > 0 && (u.repath > dt || pb && pb.time === this.s.time && pb.n >= 18)) {
+                const d = D[u.kind], pk = p.kind, pd = pk ? D[pk] : null;
+                if (d && d.domain !== "air" && d.domain !== "sea" && u.kind !== "ant" && u.kind !== "carrier" && (!pd || !pd.building && !pd.monster && pd.domain !== "sea" && !d.minRange) && (!this.pathFailures || !this.pathFailures.size || !this.pathFailures.has(u.id)) && (!this.walkStall || !this.walkStall.size || !this.walkStall.has(u.id))) {
+                  const tdx = u.x - p.x, tdy = u.y - p.y;
+                  if (tdx * tdx + tdy * tdy > stop * stop) {
+                    const fc = this.terrainClassReady?.(false);
+                    if (fc) {
+                      const ox = u.x, oy = u.y, cx0 = Math.floor(ox / 48), cy0 = Math.floor(oy / 48), cols = fc.cols, rows = fc.rows;
+                      if (cx0 >= 0 && cy0 >= 0 && cx0 < cols && cy0 < rows && fc.cells[cy0 * cols + cx0] === 0) {
+                        const bg = this.buildingGrid();
+                        if (!bg.at(ox, oy)) {
+                          const wp = path[0], wdx = wp.x - ox, wdy = wp.y - oy, wd = Math.hypot(wdx, wdy), step = this.stat(u, "speed") * dt;
+                          let nx, ny, shifted = false;
+                          if (wd <= step + 1) {
+                            nx = wp.x;
+                            ny = wp.y;
+                            shifted = true;
+                          } else {
+                            nx = ox + wdx / wd * step;
+                            ny = oy + wdy / wd * step;
+                          }
+                          const cx1 = Math.floor(nx / 48), cy1 = Math.floor(ny / 48);
+                          let clear = cx1 === cx0 && cy1 === cy0;
+                          if (!clear && cx1 >= 0 && cy1 >= 0 && cx1 < cols && cy1 < rows) {
+                            const x0 = cx0 < cx1 ? cx0 : cx1, x1 = cx0 < cx1 ? cx1 : cx0, y0 = cy0 < cy1 ? cy0 : cy1, y1 = cy0 < cy1 ? cy1 : cy0;
+                            clear = true;
+                            for (let cy = y0; cy <= y1 && clear; cy++) {
+                              const off = cy * cols;
+                              for (let cx = x0; cx <= x1; cx++) if (fc.cells[off + cx] !== 0) {
+                                clear = false;
+                                break;
+                              }
+                            }
+                            if (clear) {
+                              let bx0 = Math.floor(ox / 192), by0 = Math.floor(oy / 192), bx1 = Math.floor(nx / 192), by1 = Math.floor(ny / 192);
+                              if (bx0 !== bx1 || by0 !== by1) {
+                                if (bx1 < bx0) {
+                                  const t = bx0;
+                                  bx0 = bx1;
+                                  bx1 = t;
+                                }
+                                if (by1 < by0) {
+                                  const t = by0;
+                                  by0 = by1;
+                                  by1 = t;
+                                }
+                                for (let by2 = by0; by2 <= by1 && clear; by2++) for (let bx2 = bx0; bx2 <= bx1; bx2++) if (bg.at(bx2 * 192 + 96, by2 * 192 + 96)) {
+                                  clear = false;
+                                  break;
+                                }
+                              }
+                            }
+                          }
+                          if (clear) {
+                            const mdx = nx - ox, mdy = ny - oy, minM = Math.max(0.15, step * 0.08), drift = u.drift, now = this.s.time;
+                            const pinned = !!(drift && now - drift[2] <= 2 && (ox - drift[0]) * (ox - drift[0]) + (oy - drift[1]) * (oy - drift[1]) < 144 && now - drift[2] >= 1.5 - 1e-6);
+                            if (!pinned && mdx * mdx + mdy * mdy >= minM * minM) {
+                              u.repath = (u.repath || 0) - dt;
+                              u.x = nx;
+                              u.y = ny;
+                              if (shifted) {
+                                path.shift();
+                                const ot = u.order?.type;
+                                if (!path.length && (ot === "move" || ot === "advance")) return true;
+                              } else u.facing = wdx > 0 ? 1 : -1;
+                              if (!drift || now - drift[2] > 2 || (ox - drift[0]) * (ox - drift[0]) + (oy - drift[1]) * (oy - drift[1]) >= 144) {
+                                const rx = Math.round(ox), ry = Math.round(oy), rt = Math.round(now * 100) / 100;
+                                if (drift) {
+                                  drift[0] = rx;
+                                  drift[1] = ry;
+                                  drift[2] = rt;
+                                } else u.drift = [rx, ry, rt];
+                              }
+                              return false;
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              return this.workWalk(u, p, stop, dt);
+            }
             this.refreshWalls();
             const bx = u.x, by = u.y, result = this.workWalk(u, p, stop, dt);
             if (this.air?.(u) || u.x === bx && u.y === by) return result;
@@ -8699,7 +8776,7 @@
             const s = this.s;
             if (this._balloonAt !== s.time) {
               this._balloonAt = s.time;
-              const m = /* @__PURE__ */ new Map(), us = s.units;
+              const m = /* @__PURE__ */ new Map(), us = this.unitBuckets().air;
               let any = false;
               for (let i = 0; i < us.length; i++) {
                 const u = us[i];
@@ -8729,13 +8806,29 @@
           }
           /* P5: flat fast-path for the 4 hot stat keys (speed, range, damage, armor) — mathematically identical to the 9-layer
              super.stat() chain (engine -> empires -> dynasties -> worlds -> frontiers -> siege -> campaign -> economy -> v40),
-             collapsing ~9 virtual dispatches per call into one O(1) pass; hp and uncommon keys delegate to super.stat(). */
+             with per-step team doctrine/nation table to avoid per-call string concat and object allocations. */
+          _teamMeta(team) {
+            const s = this.s;
+            if (this._tmTick !== this._ticks || this._tmRef !== s.tech) {
+              this._tmTick = this._ticks;
+              this._tmRef = s.tech;
+              const nLen = s.nations?.length || 0, arr = new Array(nLen);
+              for (let i = 0; i < nLen; i++) {
+                const t2 = s.tech[i] || {}, nid2 = s.nations?.[i], n2 = nid2 && K2.nations?.[nid2] ? nid2 : "britain";
+                arr[i] = { t: t2, n: n2, doc: t2["doctrine_" + n2] || 0 };
+              }
+              this._tmArr = arr;
+            }
+            if (team >= 0 && team < this._tmArr.length) return this._tmArr[team];
+            const t = s.tech[team] || {}, nid = s.nations?.[team], n = nid && K2.nations?.[nid] ? nid : "britain";
+            return { t, n, doc: t["doctrine_" + n] || 0 };
+          }
           stat(e, key) {
             const s = this.s, d = D[e.kind];
             if (!d || key === "hp") {
               return super.stat(e, key);
             }
-            const team = e.team, t = s.tech[team] || {}, nid = s.nations?.[team], n = nid && K2.nations?.[nid] ? nid : "britain", sea = d.domain === "sea", air = d.domain === "air", doc = t["doctrine_" + n] || 0;
+            const team = e.team, tm = this._teamMeta(team), t = tm.t, n = tm.n, doc = tm.doc, sea = d.domain === "sea", air = d.domain === "air";
             if (key === "speed") {
               let v = d.speed || 0;
               if (sea) v *= 1 + (t.navigation || 0) * 0.07;
@@ -8790,11 +8883,11 @@
             const s = this.s;
             if (this._heroAt !== s.time) {
               this._heroAt = s.time;
-              const m = /* @__PURE__ */ new Map(), arr = [], us = s.units;
+              const m = /* @__PURE__ */ new Map(), arr = [], hs = this.unitBuckets().heroes;
               let any = false;
-              for (let i = 0; i < us.length; i++) {
-                const u = us[i], d = D[u.kind];
-                if (d?.hero && !d.companion && u.hp > 0 && !u.embarkedOn) {
+              for (let i = 0; i < hs.length; i++) {
+                const u = hs[i], d = D[u.kind];
+                if (!d.companion && u.hp > 0 && !u.embarkedOn) {
                   any = true;
                   m.set(u.team, u);
                   if (u.team >= 0) arr[u.team] = u;

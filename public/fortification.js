@@ -13,7 +13,50 @@ class Fortification extends Base{
  wallList(){const B=this.s.buildings,c=this._wallList;if(c&&c.b===B&&c.n===B.length)return c.list;const list=B.filter(b=>D[b.kind]?.wall);this._wallList={b:B,n:B.length,list};return list}
  refreshWalls(){if(this._wallCheckedAt===this.s.time&&this._wallParts)return;this._wallCheckedAt=this.s.time;const walls=this.s.buildings.filter(b=>b.hp>0&&D[b.kind]?.wall),sig=walls.map(b=>[b.id,b.kind,b.x,b.y,b.team].join(',')).join(';');if(this._wallSignature!==sig||!this._wallParts){const changed=this._wallSignature!==undefined&&this._wallSignature!==sig;this._wallSignature=sig;this._wallParts=new Map(walls.map(b=>[b.id,wallRects(b,walls)]));if(changed){this.grid=this.seaGrid=null;this._gateGrids=null}}}
  blocked(x,y,u=null){if(super.blocked(x,y,u))return true;if(this.air?.(u))return false;if(!this._wallParts)this.refreshWalls();for(const b of this.wallList()){if(b.hp<=0||!D[b.kind]?.wall||D[b.kind].gate&&u&&this.allied(b.team,u.team))continue;for(const r of this._wallParts.get(b.id)||[])if(Math.abs(x-r.x)<r.rx+15&&Math.abs(y-r.y)<r.ry+15)return true}return false}
- walk(u,p,stop,dt){const wl=this.wallList();if(!wl.length)return this.workWalk(u,p,stop,dt);this.refreshWalls();const bx=u.x,by=u.y,result=this.workWalk(u,p,stop,dt);if(this.air?.(u)||u.x===bx&&u.y===by)return result;const before={x:bx,y:by};for(const b of wl){if(b.hp<=0||!D[b.kind]?.wall||D[b.kind].gate&&this.allied(b.team,u.team))continue;for(const r of this._wallParts.get(b.id)||[])if(wallCrosses(before,u,r,Math.max(15,Math.min(26,D[u.kind].r||15)))){u.x=bx;u.y=by;u.path=[];u.repath=0;return false}}return result}
+ walk(u,p,stop,dt){const wl=this.wallList();if(!wl.length){
+   /* P5-2: flat interior-free walk fast-path — bypasses the 5-layer walk inheritance chain (fortification -> workWalk ->
+      siege.walk -> siege.navigate -> engine.walk) for open-field land units stepping along an active path with no repath,
+      no walls, no stall, and interior-free start/end cells. Preserves bit-identical IEEE-754 stepping and drift updates. */
+   const path=u.path,pb=this._pathBudget;
+   if(path&&path.length>0&&(u.repath>dt||(pb&&pb.time===this.s.time&&pb.n>=18))){
+    const d=D[u.kind],pk=p.kind,pd=pk?D[pk]:null;
+    if(d&&d.domain!=='air'&&d.domain!=='sea'&&u.kind!=='ant'&&u.kind!=='carrier'&&(!pd||(!pd.building&&!pd.monster&&pd.domain!=='sea'&&!d.minRange))&&(!this.pathFailures||!this.pathFailures.size||!this.pathFailures.has(u.id))&&(!this.walkStall||!this.walkStall.size||!this.walkStall.has(u.id))){
+     const tdx=u.x-p.x,tdy=u.y-p.y;
+     if(tdx*tdx+tdy*tdy>stop*stop){
+      const fc=this.terrainClassReady?.(false);
+      if(fc){
+       const ox=u.x,oy=u.y,cx0=Math.floor(ox/48),cy0=Math.floor(oy/48),cols=fc.cols,rows=fc.rows;
+       if(cx0>=0&&cy0>=0&&cx0<cols&&cy0<rows&&fc.cells[cy0*cols+cx0]===0){
+        const bg=this.buildingGrid();
+        if(!bg.at(ox,oy)){
+         const wp=path[0],wdx=wp.x-ox,wdy=wp.y-oy,wd=Math.hypot(wdx,wdy),step=this.stat(u,'speed')*dt;
+         let nx,ny,shifted=false;
+         if(wd<=step+1){nx=wp.x;ny=wp.y;shifted=true}else{nx=ox+wdx/wd*step;ny=oy+wdy/wd*step}
+         const cx1=Math.floor(nx/48),cy1=Math.floor(ny/48);
+         let clear=(cx1===cx0&&cy1===cy0);
+         if(!clear&&cx1>=0&&cy1>=0&&cx1<cols&&cy1<rows){
+          const x0=cx0<cx1?cx0:cx1,x1=cx0<cx1?cx1:cx0,y0=cy0<cy1?cy0:cy1,y1=cy0<cy1?cy1:cy0;
+          clear=true;for(let cy=y0;cy<=y1&&clear;cy++){const off=cy*cols;for(let cx=x0;cx<=x1;cx++)if(fc.cells[off+cx]!==0){clear=false;break}}
+          if(clear){let bx0=Math.floor(ox/192),by0=Math.floor(oy/192),bx1=Math.floor(nx/192),by1=Math.floor(ny/192);if(bx0!==bx1||by0!==by1){if(bx1<bx0){const t=bx0;bx0=bx1;bx1=t}if(by1<by0){const t=by0;by0=by1;by1=t}for(let by=by0;by<=by1&&clear;by++)for(let bx=bx0;bx<=bx1;bx++)if(bg.at(bx*192+96,by*192+96)){clear=false;break}}}
+         }
+         if(clear){
+          const mdx=nx-ox,mdy=ny-oy,minM=Math.max(.15,step*.08),drift=u.drift,now=this.s.time;
+          const pinned=!!(drift&&now-drift[2]<=2&&(ox-drift[0])*(ox-drift[0])+(oy-drift[1])*(oy-drift[1])<144&&now-drift[2]>=1.5-1e-6);
+          if(!pinned&&mdx*mdx+mdy*mdy>=minM*minM){
+           u.repath=(u.repath||0)-dt;u.x=nx;u.y=ny;
+           if(shifted){path.shift();const ot=u.order?.type;if(!path.length&&(ot==='move'||ot==='advance'))return true}else u.facing=wdx>0?1:-1;
+           if(!drift||now-drift[2]>2||(ox-drift[0])*(ox-drift[0])+(oy-drift[1])*(oy-drift[1])>=144){const rx=Math.round(ox),ry=Math.round(oy),rt=Math.round(now*100)/100;if(drift){drift[0]=rx;drift[1]=ry;drift[2]=rt}else u.drift=[rx,ry,rt]}
+           return false;
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+   return this.workWalk(u,p,stop,dt)}
+  this.refreshWalls();const bx=u.x,by=u.y,result=this.workWalk(u,p,stop,dt);if(this.air?.(u)||u.x===bx&&u.y===by)return result;const before={x:bx,y:by};for(const b of wl){if(b.hp<=0||!D[b.kind]?.wall||D[b.kind].gate&&this.allied(b.team,u.team))continue;for(const r of this._wallParts.get(b.id)||[])if(wallCrosses(before,u,r,Math.max(15,Math.min(26,D[u.kind].r||15)))){u.x=bx;u.y=by;u.path=[];u.repath=0;return false}}return result}
 
  workWalk(u,p,stop,dt){if(u.order?.type!=='build'||!D[p.kind]?.wall)return super.walk(u,p,stop,dt);if(Math.hypot(u.x-p.x,u.y-p.y)<=stop){u.path=[];return true}let a=u._buildApproach;if(a?.id!==p.id||this.blocked(a.x,a.y,u)){const choices=[];for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++){const q={x:Math.floor(p.x/48)*48+24+x*48,y:Math.floor(p.y/48)*48+24+y*48};if(Math.hypot(q.x-p.x,q.y-p.y)<=stop-2&&!this.blocked(q.x,q.y,u))choices.push(q)}choices.sort((a,b)=>Math.hypot(a.x-u.x,a.y-u.y)-Math.hypot(b.x-u.x,b.y-u.y));a=choices.find(q=>this.findPath(u,q.x,q.y).length);if(!a)return false;u._buildApproach={...a,id:p.id};u.path=[]}return super.walk(u,a,3,dt)&&Math.hypot(u.x-p.x,u.y-p.y)<=stop}
  replacement(kind,x,y,team){if(!D[kind]?.gate)return null;return this.s.buildings.find(b=>b.team===team&&D[b.kind]?.wall&&!D[b.kind].gate&&!!D[b.kind].vertical===!!D[kind].vertical&&Math.hypot(b.x-x,b.y-y)<20)}

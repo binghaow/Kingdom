@@ -50,9 +50,8 @@ class Siege extends Base{
     and 48 px interior-cell classifiers a few rows per step (<1 ms/step), eliminating both tick-1 / snapshot-restore spikes
     and server-poll rebuilds. Cache only: holds the exact same blockedTerrain() answers. */
  prewarmTerrain(){const w=this.world;if(!w||this._navRoom)return;const lakesLen=w.lakes?.length||0,cliffsLen=w.cliffs?.length||0,dryLen=w.dryCells?.length||0;
-  let needSea=false;for(let i=0;i<this.s.units.length;i++)if(this.sea(this.s.units[i])){needSea=true;break}
-  if(!needSea)for(let i=0;i<this.s.buildings.length;i++)if(this.s.buildings[i].kind==='dock'){needSea=true;break}
-  const domains=needSea?[false,true]:[false];
+  let seaCount=0;for(let i=0;i<this.s.units.length;i++)if(this.sea(this.s.units[i])&&++seaCount>=24)break;
+  const domains=seaCount>=24?[false,true]:[false];
   for(const sea of domains){const c=sea?this._seaTerrain:this._landTerrain;if(!(c&&c.w===w)){let job=this._terrainJob;if(!job||job.w!==w||job.sea!==sea||job.phase!=='mask'){const cols=Math.ceil(w.width/48),rows=Math.ceil(w.height/48);job=this._terrainJob={phase:'mask',w,sea,cols,rows,y:0,mask:new Uint8Array(cols*rows)}}
    const probe=sea?{kind:'fishingboat',team:-2}:null,end=Math.min(job.rows,job.y+4);for(;job.y<end;job.y++)for(let x=0;x<job.cols;x++)job.mask[job.y*job.cols+x]=this.blockedTerrain(x*48+24,job.y*48+24,probe)?1:0;
    if(job.y>=job.rows){this._terrainJob=null;const sig=this.terrainSig(w);this[sea?'_seaTerrain':'_landTerrain']={w,sig,cliffs:w.cliffs,dry:w.dryCells,objective:w.objective,cols:job.cols,mask:job.mask}}return}

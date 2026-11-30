@@ -80,7 +80,7 @@ class Sim{
   const heroes=[],wildlife=[],monsters=[],air=[],transports=[],engineers=[],siegeWagons=[],carriers=[];
   for(let i=0;i<us.length;i++){const u=us[i],k=u.kind,d=D[k];if(!d)continue;
    if(d.hero)heroes.push(u);if(d.wildlife)wildlife.push(u);if(d.monster)monsters.push(u);
-   if(k==='carrier'){carriers.push(u);air.push(u)}else if(k==='airwing'||k==='gunship'||k==='bomber')air.push(u);
+   if(k==='carrier'){carriers.push(u);air.push(u)}else if(k==='airwing'||k==='gunship'||k==='bomber'||k==='scoutballoon')air.push(u);
    if(k==='transport')transports.push(u);if(k==='engineer')engineers.push(u);if(k==='siegewagon')siegeWagons.push(u)}
   return this._unitBuckets={u:us,n:us.length,heroes,wildlife,monsters,air,transports,engineers,siegeWagons,carriers}}
  buildingClear(x,y,pad){const bs=this.s.buildings;for(let i=0;i<bs.length;i++){const b=bs[i];if(b.hp<=0)continue;const dx=b.x-x,dy=b.y-y,lim=D[b.kind].r+pad;if(dx*dx+dy*dy<lim*lim)return false}return true}
@@ -125,7 +125,9 @@ class Sim{
     picked up by the next scan). */
  rosterGrid(){const s=this.s,R=this.autoTargetRoster;let G=this._rosterGrid;if(!G)G=this._rosterGrid=new Commands.RosterSpatialGrid(256);const dirty=!!this._rosterGridDirty;this._rosterGridDirty=false;return G.ensure(R,MAP.width,MAP.height,s.time,this._rosterGen,dirty)}
  autoTargetNear(u,radius){return this.rosterGrid().querySorted(this.autoTargetRoster,u.x,u.y,radius+AUTO_SCAN_SLACK)}
- acquireAutoTarget(u){const s=this.s;/* P0: the (pure) radius is only computed when a target is held or a scan is due */let radius,radius2;const need=()=>{if(radius===undefined){radius=this.autoAcquireRadius(u);radius2=radius*radius}};let state=this.autoTargets.get(u);if(!state){state={targetId:null,scanAt:0,anchor:null,ignoredId:null,ignoredAnchor:null};this.autoTargets.set(u,state)}
+ acquireAutoTarget(u){const s=this.s;let state=this.autoTargets.get(u);if(!state){state={targetId:null,scanAt:0,anchor:null,ignoredId:null,ignoredAnchor:null};this.autoTargets.set(u,state)}
+  if(!state.targetId&&s.time<state.scanAt)return null;
+  /* P0: the (pure) radius is only computed when a target is held or a scan is due */let radius,radius2;const need=()=>{if(radius===undefined){radius=this.autoAcquireRadius(u);radius2=radius*radius}};
   let target=state.targetId?this.byId(state.targetId):null;if(state.targetId&&(!target||target.hp<=0||target.embarkedOn||this.canTarget?.(u,target)===false))state.scanAt=0;
   if(target&&target.hp>0&&!target.embarkedOn&&this.canTarget?.(u,target)!==false&&this.autoTargetReachable(u,target)){
    need();const anchor=state.anchor||{x:u.x,y:u.y},leash=radius*1.55,dx=target.x-anchor.x,dy=target.y-anchor.y;
