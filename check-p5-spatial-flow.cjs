@@ -247,7 +247,21 @@ async function main() {
   bSim.s.buildings[0] = { ...b0, id: bSim.s.id++, x: movedBx, y: movedBy };
   assert.equal(bSim.blockedBuildings(movedBx, movedBy, null), true, 'BuildingSpatialGrid missed in-place moved/replaced building');
 
-  console.log(`PASS P5 spatial & flow field: ${totalPoints} random terrain points across ${mapIds.length} maps 100% exact (${hitPct}% O(1) interior hits), building grid 100% exact, ${compared} flow-field paths match A* optimal cost with 0 corner cuts, cold/warm findPath & 80-unit snapshot restore bit-identical, unload/board/teleport/replace spatial index exact`);
+  // 7. Multiplayer / lockstep non-blocking terrainClass lifecycle:
+  //    - Hydrated server sims (_navRoom) must never synchronously build terrainClass on poll ticks.
+  //    - Fresh lockstep sims must not synchronously build terrainClass on tick 1 (progressive prewarm only).
+  {
+    const mSim = new K.NetworkSim({ capacity: 4, mode: 'ffa', mapId: 'coast_l', fog: true, minerals: 'standard', seed: 4242 });
+    mSim.tick(0.05);
+    assert.equal(mSim._terrainFastLand || null, null, 'lockstep tick 1 must not synchronously build terrainClass');
+    const st = K.networkPersistent(mSim);
+    const srv = K.networkHydrate(st, { room: 'check-room' });
+    srv.tick(0.1);
+    assert.equal(srv._terrainFastLand || null, null, 'hydrated server poll (_navRoom) must never build terrainClass');
+    assert.equal(srv.terrainClass(false), null, 'terrainClass() must return null for _navRoom server sims');
+  }
+
+  console.log(`PASS P5 spatial & flow field: ${totalPoints} random terrain points across ${mapIds.length} maps 100% exact (${hitPct}% O(1) interior hits), building grid 100% exact, ${compared} flow-field paths match A* optimal cost with 0 corner cuts, cold/warm findPath & 80-unit snapshot restore bit-identical, unload/board/teleport/replace spatial index exact, server/lockstep terrainClass non-blocking`);
 }
 
 main().catch((e) => { console.error('FAIL', e.stack || e); process.exit(1); });

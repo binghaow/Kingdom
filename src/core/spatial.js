@@ -117,6 +117,24 @@ export class UnitSpatialGrid {
     const n = this.count, cols = this.cols, rows = this.rows, cs = this.cellSize;
     const head = this.head, next = this.next, x = this.x, y = this.y, r = this.r, alive = this.alive, cand = this.cand;
     const reach = Math.ceil((this.maxRadius * 1.6) / cs);
+    const noWalls = !sim.wallList?.().length;
+    const landFc = noWalls && sim.terrainClassReady ? sim.terrainClassReady(false) : null;
+    const bg = landFc && sim.buildingGrid ? sim.buildingGrid() : null;
+    const fcCells = landFc ? landFc.cells : null;
+    const fcCols = landFc ? landFc.cols : 0;
+    const fcRows = landFc ? landFc.rows : 0;
+    const isFree = (px, py, u) => {
+      if (fcCells) {
+        const d = defs[u.kind];
+        if (d && d.domain !== 'sea' && d.domain !== 'air' && u.kind !== 'ant' && u.kind !== 'carrier') {
+          const fx = Math.floor(px / 48), fy = Math.floor(py / 48);
+          if (fx >= 0 && fy >= 0 && fx < fcCols && fy < fcRows && fcCells[fy * fcCols + fx] === 0 && !bg.at(px, py)) {
+            return true;
+          }
+        }
+      }
+      return !sim.blocked(px, py, u);
+    };
     let tested = 0;
 
     for (let i = 0; i < n; i++) {
@@ -154,8 +172,11 @@ export class UnitSpatialGrid {
       for (let k = 0; k < cnt; k++) {
         const j = cand[k];
         tested++;
-        const dx = x[j] - ax, dy = y[j] - ay;
         const min = (ar + r[j]) * 0.8;
+        const dx = x[j] - ax;
+        if (dx >= min || dx <= -min) continue;
+        const dy = y[j] - ay;
+        if (dy >= min || dy <= -min) continue;
         const d2 = dx * dx + dy * dy;
         if (d2 >= min * min || d2 <= 0.0001) continue;
         const d = Math.hypot(dx, dy);
@@ -163,9 +184,9 @@ export class UnitSpatialGrid {
           const p = (min - d) * 0.2;
           const nax = ax - dx / d * p, nay = ay - dy / d * p;
           const nbx = x[j] + dx / d * p, nby = y[j] + dy / d * p;
-          if (!sim.blocked(nax, nay, a)) { ax = nax; ay = nay; x[i] = nax; y[i] = nay; a.x = nax; a.y = nay; }
+          if (isFree(nax, nay, a)) { ax = nax; ay = nay; x[i] = nax; y[i] = nay; a.x = nax; a.y = nay; }
           const b = units[j];
-          if (!sim.blocked(nbx, nby, b)) { x[j] = nbx; y[j] = nby; b.x = nbx; b.y = nby; }
+          if (isFree(nbx, nby, b)) { x[j] = nbx; y[j] = nby; b.x = nbx; b.y = nby; }
         }
       }
     }

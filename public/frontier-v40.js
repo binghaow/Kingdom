@@ -135,7 +135,7 @@ class FrontierV40 extends Base{
  survey(){const s=this.s,f=this.fog;if(!f||!s.fogEnabled)return;s.surveyed??=s.nations.map(()=>[]);for(const [team,list]of this._balloonMap||[]){if(team<0)continue;for(const b of list){const r=this.sight(b)*BALLOON.surveyMult;for(let t=0;t<s.nations.length;t++){if(!this.allied(t,team))continue;const mem=f.memory[t];for(const n of s.nodes)if(n.amount>0&&!mem[n.id]&&dist(n,b)<=r){mem[n.id]={...n,remembered:true,surveyed:true};const i=Math.floor(n.y/96)*f.cols+Math.floor(n.x/96);f.explored[t][i]=1}
      for(const p of s.landmarks||[])if(dist(p,b)<=r&&!s.surveyed[t].includes(p.id)){s.surveyed[t].push(p.id);f.explored[t][Math.floor(p.y/96)*f.cols+Math.floor(p.x/96)]=1;this.emit('surveyed',{team:t,id:p.id,type:p.type})}}}}}
  /* P4 4b: this layer's per-step work runs as named systems of the simulation pipeline (engine.js addSimLayer), not a tick override. */
- sysHeroWatch(dt,c){let before=null;const us=this.s.units;for(let i=0;i<us.length;i++){const u=us[i],d=D[u.kind];if(d?.hero&&!d.companion){if(!before)before=new Map();before.set(u.id,u.team)}}c.heroesBefore=before;}
+ sysHeroWatch(dt,c){let before=null;const hs=this.unitBuckets().heroes;for(let i=0;i<hs.length;i++){const u=hs[i];if(!D[u.kind].companion){if(!before)before=new Map();before.set(u.id,u.team)}}c.heroesBefore=before;}
  sysHeroGuardSurvey(dt,c){const before=c.heroesBefore;const s=this.s;
   if(before)for(const [id,team]of before){if(!this.byId(id)){s.heroMourning??=s.nations.map(()=>0);s.heroMourning[team]=s.time+HERO.mournFor;this.emit('heroFallen',{team,until:s.heroMourning[team]})}}
   if(s.ended)return;this.heroGuard();const half=Math.floor(s.time*2);if(half!==this._surveyHalf){this._surveyHalf=half;this.balloons(0);if(this._balloonAny)this.survey()}}
