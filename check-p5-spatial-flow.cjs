@@ -225,6 +225,7 @@ async function main() {
   // Board + teleport + in-place replacement at same _ticks and same units.length.
   const moved = uSim.byId(passenger.id);
   if (moved) {
+    uSim._inTick = true;
     uSim.unitGrid(true);
     moved.x += 500;
     moved.y += 500;
@@ -238,6 +239,10 @@ async function main() {
     uSim.s.units[idx] = { ...moved, id: uSim.s.id++, embarkedOn: null, x: ax + 60, y: ay + 60 };
     const afterReplace = uSim.unitGrid().nearestUnit(uSim.s.units, ax + 60, ay + 60, 60, (e) => e.id === uSim.s.units[idx].id, 0);
     assert.equal(afterReplace?.id, uSim.s.units[idx].id, 'unitGrid missed in-place replaced unit');
+    uSim._inTick = false;
+    uSim.unitBuckets();
+    uSim.s.units[idx] = { ...uSim.s.units[idx], kind: 'engineer' };
+    assert(uSim.unitBuckets().engineers.includes(uSim.s.units[idx]), 'role buckets missed an off-tick slot replacement');
   }
   // BuildingSpatialGrid in-place replacement with same length.
   const bSim = new K.Sim('normal', null, { nations: ['britain', 'france'], groups: [1, 2], mapId: 'coast_s', seed: 4242, fog: false });
@@ -250,6 +255,17 @@ async function main() {
   // 7. Multiplayer / lockstep non-blocking terrainClass lifecycle:
   //    - Hydrated server sims (_navRoom) must never synchronously build terrainClass on poll ticks.
   //    - Fresh lockstep sims must not synchronously build terrainClass on tick 1 (progressive prewarm only).
+  {
+    const sim = new K.Sim('normal', null, { nations: ['britain', 'france'], mapId: 'straits', seed: 4242 });
+    const x = 3649, y = 2848;
+    assert.equal(sim.blockedTerrain(x, y, null), false, 'straits shoreline fixture changed');
+    for (let i = 0; i < Math.ceil(sim.world.height / 96); i++) sim.prewarmTerrain();
+    const land = sim.terrainClassReady(false);
+    assert(land, 'progressive land classification did not finish');
+    assert.equal(land.cells[Math.floor(y / 48) * land.cols + Math.floor(x / 48)], 2,
+      'a shoreline inside a cell must use exact terrain');
+    assert.equal(sim.blocked(x, y), sim.blockedBuildings(x, y, null));
+  }
   {
     const mSim = new K.NetworkSim({ capacity: 4, mode: 'ffa', mapId: 'coast_l', fog: true, minerals: 'standard', seed: 4242 });
     mSim.tick(0.05);
@@ -290,8 +306,18 @@ async function main() {
       if (!g[Math.floor(goal.y / 48) * cols + Math.floor(goal.x / 48)]) break;
     }
     hot.order(army, { type: 'move', x: goal.x, y: goal.y });
+    const gx = Math.floor(goal.x / 48), gy = Math.floor(goal.y / 48);
+    const rows = hot.world.height / 48, cell = gy * cols + gx;
+    assert(hot._sharesPathGoal(cell, cols, rows));
+    const orders = army.map(u => u.order);
+    for (const u of army.slice(0, 73)) u.order = null;
+    assert.equal(hot._sharesPathGoal(cell, cols, rows), false,
+      'same-tick order changes must affect flow selection immediately');
+    army.forEach((u, i) => { u.order = orders[i]; });
     for (let i = 0; i < 10; i++) hot.tick(0.05);
     assert(hot._flowFields && hot._flowFields.stats.builds >= 1, 'pathAlgo=2 did not build shared flow field for 80-unit group');
+    for (let i = 0; i < Math.ceil(hot.world.height / 96); i++) hot.prewarmTerrain();
+    assert(hot.terrainClassReady(false), 'warm peer did not finish terrain prewarm');
     const cold = K.networkHydrate(K.networkPersistent(hot));
     assert.equal(cold.s.pathAlgo, 2, 'pathAlgo=2 not preserved in networkPersistent snapshot');
     for (let step = 1; step <= 60; step++) {
@@ -303,7 +329,38 @@ async function main() {
     }
   }
 
-  console.log(`PASS P5 spatial & flow field: ${totalPoints} random terrain points across ${mapIds.length} maps 100% exact (${hitPct}% O(1) interior hits), building grid 100% exact, ${compared} flow-field paths match A* optimal cost with 0 corner cuts, cold/warm findPath & 80-unit snapshot restore bit-identical (pathAlgo 1 & 2), unload/board/teleport/replace spatial index exact, server/lockstep terrainClass non-blocking`);
+  // Compare the actual unit data, including IEEE-754 coordinates and drift, outside the replay checksum.
+  {
+    const sim = new K.Sim('normal', null, { nations: ['britain', 'france'], mapId: 'coast_s', seed: 4242 });
+    for (let i = 0; i < Math.ceil(sim.world.height / 96); i++) sim.prewarmTerrain();
+    const terrain = sim.terrainClassReady(false), buildings = sim.buildingGrid();
+    const idx = terrain.cells.findIndex((cell, i) => cell === 0 &&
+      !buildings.at(i % terrain.cols * 48 + 16, Math.floor(i / terrain.cols) * 48 + 24) &&
+      !buildings.at(i % terrain.cols * 48 + 32, Math.floor(i / terrain.cols) * 48 + 24));
+    assert(idx >= 0, 'no certified open walk cell');
+    const x = idx % terrain.cols * 48 + 16, y = Math.floor(idx / terrain.cols) * 48 + 24;
+    const goal = { type: 'advance', x: x + 100, y }, cx = Math.floor(goal.x / 48), cy = Math.floor(goal.y / 48);
+    const key = `:${cx}:${cy}`, workWalk = sim.workWalk;
+    let slowCalls = 0;
+    sim.workWalk = function (...args) { slowCalls++; return workWalk.apply(this, args); };
+    for (const [repath, waypoint] of [[1, 16], [0, 16], [1, 2]]) {
+      const u = { ...sim.add('infantry', 0, x, y), path: [{ x: x + waypoint, y }], repath, order: goal,
+        drift: [x - 13, y, 0] };
+      const slow = structuredClone(u);
+      sim._goalTuple = new Map([[u.id, { id: '', cx, cy, k: key }]]);
+      sim.pathGoals = new Map([[u.id, key]]);
+      sim._pathBudget = { time: sim.s.time, n: 18 };
+      sim._terrainFastLand = terrain; slowCalls = 0;
+      const fastDone = sim.walk(u, goal, 0, .05);
+      assert.equal(slowCalls, 0, 'fixture did not reach flat walk');
+      sim._terrainFastLand = null;
+      const slowDone = sim.walk(slow, goal, 0, .05);
+      assert.equal(slowCalls, 1);
+      assert.equal(fastDone, slowDone);
+      assert.deepEqual(u, slow, 'flat walk diverged from the cold pipeline');
+    }
+  }
+  console.log(`PASS P5 spatial & flow field: ${totalPoints} random terrain points across ${mapIds.length} maps 100% exact (${hitPct}% O(1) interior hits), building grid 100% exact, ${compared} flow-field paths match A* optimal cost with 0 corner cuts, cold/warm findPath & 80-unit snapshot restore bit-identical (pathAlgo 1 & 2), unload/board/teleport/replace spatial index and flat walk exact, server/lockstep terrainClass non-blocking`);
 }
 
 main().catch((e) => { console.error('FAIL', e.stack || e); process.exit(1); });

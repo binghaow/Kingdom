@@ -8,7 +8,9 @@
    ?perf=1; no game file is changed and normal play is unaffected. */
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{execSync}=require('node:child_process'),{ROOT,now,r1,r2,args,calibrate,baselineCompatibility}=require('./lib.cjs');
 process.removeAllListeners('warning');/* node:sqlite prints an ExperimentalWarning in-process */
-const BASELINE=path.join(__dirname,'baseline.json'),REPORTS=path.join(ROOT,'docs/release-reports');
+const BASELINE=process.env.KINGDOM_RELEASE_BASELINE
+  ?path.resolve(process.env.KINGDOM_RELEASE_BASELINE):path.join(__dirname,'baseline.json');
+const REPORTS=path.join(ROOT,'docs/release-reports');
 const a=args(),quick=!!a.quick,mode=quick?'quick':'full',only=a.only?new Set(String(a.only).split(',')):null;
 const git=c=>{try{return execSync('git '+c,{cwd:ROOT,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim()}catch{return ''}};
 const meta={commit:git('rev-parse --short HEAD')||'unknown',branch:git('rev-parse --abbrev-ref HEAD'),dirty:!!git('status --porcelain --untracked-files=no'),date:new Date().toISOString(),mode,node:process.version,cpus:os.cpus().length,platform:process.platform,arch:process.arch,cpuModel:os.cpus()[0]?.model||null};
@@ -44,7 +46,7 @@ function gate(results,base){const checks=[],speed=base?.calibrationMs&&results.c
     const g=results.sim.growth,bg=base?.sim?.growth||{};for(const k of ['meanMs','collision','targeting','pathfinding','fog']){const d=g[k]-(bg[k]??g[k]);custom('模拟',`增长指数 ${k}（成本∝单位数^k）`,g[k],bg[k],d>.25?'FAIL':(d>.15||(g[k]>1.3&&bg[k]!==undefined&&bg[k]<=1.15))?'WARN':'PASS',d>.25?`指数上升 ${r2(d)}，增长变快`:d>.15?`指数上升 ${r2(d)}`:g[k]>1.3?(bg[k]<=1.15?'新出现超线性增长':'基线已超线性（已知）'):'')}}
   if(results.render&&!results.render.skipped){for(const v of ['desktop','phone']){const r=results.render[v],b=base?.render?.[v]||{};if(!r)continue;add('渲染',`${v} 帧间隔 p50`,r.frameP50,b.frameP50,'timingNoisy','ms');add('渲染',`${v} 帧间隔 p95`,r.frameP95,b.frameP95,'timingNoisy','ms');add('渲染',`${v} render p50`,r.renderP50,b.renderP50,'hud','ms');/* HUD render p95 is reported, not gated: with 2-3 s software-raster frames it rests on a handful of samples */add('渲染',`${v} 每帧 drawImage`,r.drawImagePerFrame,b.drawImagePerFrame,'countNoisy');add('渲染',`${v} 每帧带 filter 的绘制`,r.filteredDrawsPerFrame,b.filteredDrawsPerFrame,'countNoisy');
       if(r.errors?.length)custom('渲染',`${v} 页面错误`,r.errors.length,0,'FAIL',r.errors.join(' | ').slice(0,200))}}
-  else if(results.render?.skipped)custom('渲染','Playwright',0,null,'WARN',results.render.skipped);
+  else if(results.render?.skipped)custom('渲染','Playwright',0,null,'FAIL',results.render.skipped);
   if(results.net){const N=results.net,B=base?.net||{};const pairs=[['2 人',N.opening,B.opening],['4 人',N.fourSeats,B.fourSeats]];for(const [who,rows,brows] of pairs)rows.forEach((r,i)=>{const b=brows?.[i]||{};add('联机',`${who} ${r.label} CPU/轮询 均值`,r.cpuMeanMs,b.cpuMeanMs,'server','ms');add('联机',`${who} ${r.label} CPU/轮询 p95`,r.cpuP95,b.cpuP95,'tail','ms');add('联机',`${who} ${r.label} 恢复后首步（缓存）`,r.firstTickCachedMs,b.firstTickCachedMs,'server','ms');add('联机',`${who} ${r.label} 响应`,r.respKB,b.respKB,'size','KB');add('联机',`${who} ${r.label} 响应 gzip`,r.respGzKB,b.respGzKB,'size','KB')});
     const c=N.conflicts,bc=B.conflicts;if(c){const d=c.conflictsPerReq-(bc?.conflictsPerReq??c.conflictsPerReq);custom('联机','同时到达冲突重算 次/请求',c.conflictsPerReq,bc?.conflictsPerReq,c.failedRequests>0?'FAIL':d>.5?'FAIL':d>.25?'WARN':'PASS',c.failedRequests?`${c.failedRequests} 个请求因冲突失败`:d>.25?`上升 ${r2(d)}`:'');add('联机','同时到达 额外 CPU',c.cpuPerRoundSimultaneousMs,bc?.cpuPerRoundSimultaneousMs,'timingNoisy','ms')}
     const BL=Object.fromEntries((B.latency||[]).map(l=>[l.scenario+'@'+l.rttMs,l]));for(const l of N.latency){const b=BL[l.scenario+'@'+l.rttMs]||{};add('联机',`${l.scenario} RTT ${l.rttMs} 首次权威位移（模型）`,l.firstMoveMeanMs,b.firstMoveMeanMs,'derived','ms')}}
@@ -61,14 +63,24 @@ function gate(results,base){const checks=[],speed=base?.calibrationMs&&results.c
    replay consistency is a hard gate: standard recordings must replay identically 3 times and match the recorded checksums. */
 /* Absolute multiplayer & lockstep guardrails: always enforced even without a matching baseline, so severe
    multiplayer regressions (e.g. tick-1 full-map scan or per-poll hydrate blowup) can never slip past as 0 FAIL. */
-function absoluteNetChecks(N){const out=[],c=(name,value,limit,status,why,unit='ms')=>out.push({area:'联机红线',name,value,baseline:limit,unit,rule:'custom',status,why});if(!N)return out;
-  if(N.lockstep){const L=N.lockstep;
-    c(`锁步 ${L.seats} 人 ${L.mapId} 开局第 1 步（≤100 ms 轮次）`,L.freshTick1Ms,100,L.freshTick1Ms>100?'FAIL':L.freshTick1Ms>50?'WARN':'PASS',L.freshTick1Ms>100?'超过 100 ms 锁步轮次，开局首轮必卡顿':L.freshTick1Ms>50?'偏高（>50 ms），真机/Safari 可能超 100 ms':'');
-    c(`锁步 ${L.seats} 人 ${L.mapId} 快照恢复第 1 步（≤100 ms 轮次）`,L.resumeTick1Ms,100,L.resumeTick1Ms>100?'FAIL':L.resumeTick1Ms>50?'WARN':'PASS',L.resumeTick1Ms>100?'超过 100 ms 锁步轮次，重连/恢复必卡顿':L.resumeTick1Ms>50?'偏高（>50 ms），真机/Safari 可能超 100 ms':'')}
-  for(const [who,rows] of [['2 人',N.opening||[]],['4 人',N.fourSeats||[]]]){const r=rows[0];if(!r)continue;
-    c(`${who}开局 服务端恢复后首步（缓存命中 ≤100 ms）`,r.firstTickCachedMs,100,r.firstTickCachedMs>100?'FAIL':r.firstTickCachedMs>50?'WARN':'PASS',r.firstTickCachedMs>100?'每次轮询都在重算重型全图缓存（联机退化）':r.firstTickCachedMs>50?'偏高（>50 ms）':'')}
-  if(N.conflicts?.failedRequests>0)c('并发冲突失败请求数',N.conflicts.failedRequests,0,'FAIL',`${N.conflicts.failedRequests} 个请求因冲突失败`,'');
-  return out}
+function absoluteNetChecks(N){
+  const L=N?.lockstep;
+  const metrics=[
+    ['锁步 4 人 coast_l 开局第 1 步',L?.freshTick1Ms],
+    ['锁步 4 人 coast_l 快照恢复第 1 步',L?.resumeTick1Ms],
+    ['2 人开局 服务端恢复后首步（缓存命中）',N?.opening?.[0]?.firstTickCachedMs],
+    ['4 人开局 服务端恢复后首步（缓存命中）',N?.fourSeats?.[0]?.firstTickCachedMs]
+  ];
+  const out=metrics.map(([name,value])=>{
+    const valid=Number.isFinite(value)&&value>=0;
+    return {area:'联机红线',name,value:valid?value:null,baseline:100,unit:'ms',rule:'custom',
+      status:!valid||value>100?'FAIL':value>50?'WARN':'PASS',
+      why:!valid?'缺少有效的联机测量':value>100?'超过 100 ms 红线':value>50?'超过 50 ms，需关注真机表现':''};
+  });
+  if(N?.conflicts?.failedRequests>0)out.push({area:'联机红线',name:'并发冲突失败请求数',value:N.conflicts.failedRequests,
+    baseline:0,unit:'',rule:'custom',status:'FAIL',why:'有并发请求失败'});
+  return out;
+}
 function scaleChecks(S){const out=[],c=(name,value,status,why,unit='')=>out.push({area:'规模 P1',name,value,baseline:null,unit,rule:'custom',status,why});if(!S)return out;const M=S.sim;
   if(M){const n=`${M.units} 单位 ${M.nations} 国 8 组`;c(`${n} 每步均值（预算 ≤ 8）`,M.meanMs,'INFO',M.meanMs>8?`超预算 ${r2(M.meanMs/8)} 倍（P5 目标，只记录）`:'在预算内','ms');c(`${n} 每步 p95（预算 ≤ 16）`,M.p95,'INFO',M.p95>16?`超预算 ${r2(M.p95/16)} 倍（只记录）`:'在预算内','ms');c(`${n} 每步最大值`,M.max,'INFO','只记录','ms');
     c(`${n} >40 ms 步（第 20 步后）`,M.over40Steady,M.over40Steady>0?'WARN':'INFO',M.over40Steady>0?`${M.over40Steady} 次（全程 ${M.over40} 次）；P5 前预期存在，只记录不判 FAIL`:'无');c(`${n} 多次运行状态一致`,M.deterministic?1:0,M.deterministic?'PASS':'FAIL',M.deterministic?'':'同一种子多次运行结果不同：确定性被破坏 '+M.checksums.join(' / '))}
@@ -96,7 +108,7 @@ function markdown(results,checks,base,elapsed){const V=verdict(checks),fails=che
   const LG=results.late;if(LG){const S=LG.sim,R=LG.browser;L.push('','## 后期 400+ 单位（v44）','',`Node：四国 coast_l，约 ${S.units} 单位，AI 开，固定指令，${S.steps} 步 × ${S.reps} 次中位数：每步均值 ${S.meanMs} ms，p50 ${S.p50}，p95 ${S.p95}，max ${S.max}，>40 ms 步 ${S.over40??"?"} 次（第 20 步后 ${S.over40Steady??"?"} 次，最大 ${S.maxSteady??"?"} ms）（状态指纹 ${S.fingerprint}）。`);
     if(R&&!R.skipped)L.push('',`浏览器（headless 无 GPU，${R.viewport}，${R.units} 单位，四军同屏交战）：FPS ${R.fps}，帧间隔 p50/p95 ${R.frameP50}/${R.frameP95} ms，sim.tick p50/p95 ${R.simP50}/${R.simP95} ms，HUD render p50/p95 ${R.renderP50}/${R.renderP95} ms，update ${R.updateP50}/${R.updateP95} ms，每帧 drawImage ${R.drawImagePerFrame}、save ${R.savePerFrame}、getImageData ${R.getImageDataPerFrame}。`);const WK=LG.worker;if(WK&&!WK.skipped&&R&&!R.skipped)L.push('',`simWorker=1（P4，模拟在 Web Worker）：主线程 JS/帧 ${R.mainJsPerFrame} → ${WK.mainJsPerFrame} ms，帧间隔 p50/p95 ${R.frameP50}/${R.frameP95} → ${WK.frameP50}/${WK.frameP95} ms，update ${R.updateP50} → ${WK.updateP50} ms，帧应用 ${WK.applyMs} ms；Worker 每秒 ${WK.stepsPerSec} 步、每步 ${WK.workerTickMs} ms、组帧 ${WK.frameBuildMs} ms；回退 ${WK.fallback||'无'}。本机 2 核，Worker 与渲染/光栅线程争用 CPU。`);else if(R)L.push('','浏览器未运行：'+R.skipped)}
   const N=results.net;if(N){L.push('','## 服务器与联机','','| 场景 | 检查点 | 单位 | CPU/轮询 均值/p50/p95/max ms | 响应 KB | gzip KB | 存档 gzip KB | 恢复后首步 冷/缓存 ms |','|---|---|---|---|---|---|---|---|');for(const [who,rows] of [['2 人·迷雾关',N.opening],['4 人·迷雾开',N.fourSeats]])for(const r of rows)L.push(`| ${who} | ${r.label} | ${r.units} | ${r.cpuMeanMs}/${r.cpuP50}/${r.cpuP95}/${r.cpuMax} | ${r.respKB} | ${r.respGzKB} | ${r.storedGzKB} | ${r.firstTickAfterHydrateMs}/${r.firstTickCachedMs} |`);
-    if(N.lockstep)L.push('',`锁步首步耗时（${N.lockstep.seats} 人 ${N.lockstep.mapId}，预算 ≤100 ms 轮次）：开局第 1 步 **${N.lockstep.freshTick1Ms} ms**，快照恢复第 1 步 **${N.lockstep.resumeTick1Ms} ms**。`);
+    if(N.lockstep)L.push('',`锁步首步耗时（${N.lockstep.seats} 人 ${N.lockstep.mapId}，预算 ≤100 ms 轮次）：开局第 1 步 **${fmt(N.lockstep.freshTick1Ms)} ms**，快照恢复第 1 步 **${fmt(N.lockstep.resumeTick1Ms)} ms**。首步前的初始化 / 快照载入与验证分别为 ${fmt(N.lockstep.freshSetupMs)} / ${fmt(N.lockstep.resumeSetupMs)} ms。`);
     const c=N.conflicts;L.push('',`冲突重算（实测，进程内，4 席位同时到达 ${c.rounds} 轮 ${c.requests} 个请求）：乐观锁失败 ${c.lostRaces} 次 = ${c.conflictsPerReq} 次/请求，失败请求 ${c.failedRequests}；每轮 CPU 顺序到达 ${c.cpuPerRoundSequentialMs} ms → 同时到达 ${c.cpuPerRoundSimultaneousMs} ms（+${c.extraCpuPct}%）。`);
     L.push('','下令到首次位移（模型，'+N.assumptions+'）：','','| 场景 | RTT ms | CPU ms | 冲突 次/请求（模型） | 指令确认 均值 (p95) ms | 权威位移可见 均值 (p95) ms | 己方单位起步 |','|---|---|---|---|---|---|---|');for(const l of N.latency)L.push(`| ${l.scenario} | ${l.rttMs} | ${l.cpuMs} | ${l.conflictsPerReqModel} | ${l.ackMeanMs} (${l.ackP95Ms}) | ${l.firstMoveMeanMs} (${l.firstMoveP95Ms}) | 下一帧（本地预测） |`)}
   const SC=results.scale;if(SC){const M=SC.sim;L.push('','## 规模基准 1000 单位 / 8 组（P1，只记录不判 FAIL）','',`Node：${M.note}，coast_l，AI 开，${M.steps} 步 × ${M.reps} 次中位数：每步均值 ${M.meanMs} ms，p50 ${M.p50}，p95 ${M.p95}，max ${M.max}，>16 ms 步 ${M.over16}，>40 ms 步 ${M.over40}（第 20 步后 ${M.over40Steady}，最大 ${M.maxSteady} ms）；预算（scale-target.md 第 2 节）均值 ≤ 8 ms、p95 ≤ 16 ms。多次运行状态一致：${M.deterministic?'是':'否'}（${[...new Set(M.checksums)].join(' / ')}）。`);
@@ -117,10 +129,11 @@ function markdown(results,checks,base,elapsed){const V=verdict(checks),fails=che
   if(a['update-baseline']){const next=base||{},previous=base?.[mode]?.results;next[mode]={meta,results};next.meta={updated:meta.date,commit:meta.commit,branch:meta.branch,note:'release-check baselines; full and quick runs are compared only with the same mode. Regenerate with npm run release-check -- --update-baseline [--quick] on the same machine.'};if(only&&previous)next[mode].results={...previous,...results};fs.writeFileSync(BASELINE,JSON.stringify(next,null,1)+'\n');console.log(`[release-check] baseline (${mode}) written to ${path.relative(ROOT,BASELINE)}`)}
   const ref=a['update-baseline']?null:baseMode?.results;let checks=[];
   if(!a['update-baseline']){
-    if(baseMode&&!compat.compatible)checks.push({area:'机器',name:'性能基线兼容性',value:`${meta.platform}/${meta.node}/${meta.arch}`,baseline:`${baseMode.meta.platform}/${baseMode.meta.node}/${baseMode.meta.arch||'未知架构'}`,unit:'',rule:'custom',status:a['allow-cross-platform']?'WARN':'FAIL',why:`环境不匹配，拒绝静默跳过性能退化判定：${compat.reasons.join('；')}。请先在同机旧基线提交上运行 --update-baseline 后再对比。`});
+    if(!baseMode)checks.push({area:'机器',name:'性能基线',value:null,baseline:null,unit:'',rule:'custom',status:'FAIL',why:'缺少当前模式的性能基线'});
+    else if(!compat.compatible)checks.push({area:'机器',name:'性能基线兼容性',value:`${meta.platform}/${meta.node}/${meta.arch}`,baseline:`${baseMode.meta.platform}/${baseMode.meta.node}/${baseMode.meta.arch||'未知架构'}`,unit:'',rule:'custom',status:a['allow-cross-platform']?'WARN':'FAIL',why:`环境不匹配，拒绝静默跳过性能退化判定：${compat.reasons.join('；')}。请先在同机旧基线提交上运行 --update-baseline 后再对比。`});
     else checks=gate(results,ref?{...ref,meta:baseMode.meta}:null);
-    checks.push(...absoluteNetChecks(results.net));
-    if(baseMode&&!compat.compatible&&results.render?.skipped)checks.push({area:'渲染',name:'Playwright',value:0,baseline:null,unit:'',rule:'custom',status:'WARN',why:results.render.skipped});
+    if(!only||results.net)checks.push(...absoluteNetChecks(results.net));
+    if(!compat.compatible&&results.render?.skipped)checks.push({area:'渲染',name:'Playwright',value:0,baseline:null,unit:'',rule:'custom',status:'FAIL',why:results.render.skipped});
   }
   if(!a['update-baseline'])checks.push(...scaleChecks(results.scale));
   if(ref&&compat.compatible&&!ref.calibrationMs)checks.push({area:'机器',name:'速度校准',value:results.calibrationMs,baseline:null,unit:'ms',rule:'custom',status:'WARN',why:'基线没有速度校准，耗时项未校正；请重建基线'});const V=a['update-baseline']?'BASELINE':verdict(checks);

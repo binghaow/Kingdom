@@ -34,31 +34,46 @@ class Siege extends Base{
  sight(e){return this.air(e)?(e.kind==='scoutballoon'?780:520):super.sight(e)}
  sightBlocked(a,b){return this.air(a)?false:super.sightBlocked(a,b)}
  blocked(x,y,u=null){if(!this.world)return super.blocked(x,y,u);const air=this.air(u),sea=this.sea(u);if(!air&&u?.kind!=='carrier'){const gi0=this._gridBlockIndex;if(gi0&&x%48===24&&y%48===24){const gt=sea?(gi0.seaTerrain===undefined?(gi0.seaTerrain=this.gridTerrain(true,u)):gi0.seaTerrain):(gi0.terrain===undefined?(gi0.terrain=this.gridTerrain(false,null)):gi0.terrain);if(gt){const v=gt.mask[(y-24)/48*gt.cols+(x-24)/48];if(v===1)return true;if(v===undefined)return this.blockedTerrain(x,y,u)||this.blockedBuildings(x,y,u)}else if(this.blockedTerrain(x,y,u))return true}else{const fc=this.terrainClassReady(sea);if(fc){const cx=Math.floor(x/48),cy=Math.floor(y/48);if(cx>=0&&cy>=0&&cx<fc.cols&&cy<fc.rows){const cv=fc.cells[cy*fc.cols+cx];if(cv===1)return true;if(cv===2&&this.blockedTerrain(x,y,u))return true}else if(this.blockedTerrain(x,y,u))return true}else if(this.blockedTerrain(x,y,u))return true}}else if(this.blockedTerrain(x,y,u))return true;if(air)return false;return this.blockedBuildings(x,y,u)}
- /* P5-1: exact 48 px terrain cell classifier (0 = interior free, 1 = interior blocked, 2 = boundary -> exact blockedTerrain).
-    Hot paths use terrainClassReady(sea) (read-only lookup): never synchronously scans the whole map inside blocked()/walk(),
-    preventing 200-450 ms spikes on server hydrate polls (_navRoom) and on lockstep tick-1 / snapshot-restore. Long-lived sims
-    (!this._navRoom) fill it progressively at 4 rows/step via prewarmTerrain(). terrainClass(sea) remains available for
-    explicit/test synchronous builds and returns identical answers to blockedTerrain(). */
- terrainClassReady(sea){const w=this.world;if(!w||this._navRoom)return null;const c=this[sea?'_terrainFastSea':'_terrainFastLand'];if(!c)return null;const lakesLen=w.lakes?.length||0,cliffsLen=w.cliffs?.length||0,dryLen=w.dryCells?.length||0;if(c.w===w&&c.lakesLen===lakesLen&&c.cliffs===w.cliffs&&c.cliffsLen===cliffsLen&&c.dry===w.dryCells&&c.dryLen===dryLen&&c.obj===w.objective)return c;this[sea?'_terrainFastSea':'_terrainFastLand']=null;return null}
- terrainClass(sea){const ready=this.terrainClassReady(sea);if(ready)return ready;const w=this.world;if(!w||this._navRoom||!(this._ticks>0))return null;const key=sea?'_terrainFastSea':'_terrainFastLand',lakesLen=w.lakes?.length||0,cliffsLen=w.cliffs?.length||0,dryLen=w.dryCells?.length||0,probe=sea?{kind:'fishingboat',team:-2}:null,base=this.terrainMask(sea,probe).mask,cols=Math.ceil(w.width/48),rows=Math.ceil(w.height/48),dry=dryLen?new Set(w.dryCells):null,cells=new Uint8Array(cols*rows);for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){const i=y*cols+x;if(x===0||y===0||x===cols-1||y===rows-1){cells[i]=2;continue}const v=base[i];let same=true;for(let dy=-1;dy<=1&&same;dy++)for(let dx=-1;dx<=1;dx++){const j=(y+dy)*cols+(x+dx);if(base[j]!==v||(dry&&dry.has(j))){same=false;break}}if(same){const x0=x*48,y0=y*48;if((this.blockedTerrain(x0,y0,probe)?1:0)!==v||(this.blockedTerrain(x0+47.999,y0,probe)?1:0)!==v||(this.blockedTerrain(x0,y0+47.999,probe)?1:0)!==v||(this.blockedTerrain(x0+47.999,y0+47.999,probe)?1:0)!==v)same=false}cells[i]=same?v:2}return this[key]={w,lakesLen,cliffs:w.cliffs,cliffsLen,dry:w.dryCells,dryLen,obj:w.objective,cols,rows,cells}}
+ /* Only accelerate cells whose entire rectangle is proven playable, dry and clear.
+    Curved boundaries can cross a cell between otherwise identical samples. */
+ terrainClassReady(sea){const w=this.world,c=this._terrainFastLand;
+  if(sea||!w||this._navRoom||!c)return null;
+  return this.terrainJobMatches(c,w)?c:null}
+ terrainJobMatches(c,w){return c.w===w&&c.cliffs===w.cliffs&&c.cliffsLen===w.cliffs.length&&c.lakes===w.lakes&&c.lakesLen===w.lakes.length}
+ terrainClassJob(){const w=this.world,cols=Math.ceil(w.width/48),rows=Math.ceil(w.height/48);
+  return {w,cols,rows,y:0,cliffs:w.cliffs,cliffsLen:w.cliffs.length,lakes:w.lakes,lakesLen:w.lakes.length,cells:new Uint8Array(cols*rows).fill(2)}}
+ fillTerrainClass(job,limit){const {w,cols,rows,cells}=job;if(w.geography!==2){job.y=rows;return}
+  const end=Math.min(rows,job.y+limit),hasRiver=w.style==='coast'||w.style==='river';
+  // Maximum river-centre displacement in either direction within a 48 px row.
+  const riverRadius=Math.max(150,w.width*.021)+w.width*.045*4*Math.PI/w.height*24;
+  const features=[...w.lakes,...w.cliffs];
+  for(;job.y<end;job.y++){const y=job.y*48,y1=y+48;
+   const dy=(Math.abs(y+24-w.height/2)+24)/(w.height*.48);
+   // Earliest possible channel water and earliest possible coastline, respectively.
+   if(w.style==='coast'&&y1>=w.height*(w.layout==='straits'?.54:.725)-1e-7)continue;
+   const river=hasRiver?K.riverCenter(w,y+24):0;
+   for(let col=0;col<cols;col++){const x=col*48,x1=x+48,dx=(Math.abs(x+24-w.width/2)+24)/(w.width*.48);
+    if(dx*dx+dy*dy>=.94*.94-1e-10)continue;
+    if(hasRiver&&x1>=river-riverRadius-1e-7&&x<=river+riverRadius+1e-7)continue;
+    if(features.some(e=>x1>=e.x-e.rx&&x<=e.x+e.rx&&y1>=e.y-e.ry&&y<=e.y+e.ry))continue;
+    cells[job.y*cols+col]=0;
+   }
+  }}
+ terrainClass(sea){const ready=this.terrainClassReady(sea);if(ready)return ready;
+  if(!this.world||this._navRoom||!(this._ticks>0))return null;
+  const job=this.terrainClassJob();if(sea)return job;
+  this.fillTerrainClass(job,job.rows);return this._terrainFastLand=job}
  /* v44: the terrain mask is worth computing from the second grid build of a world on this instance (a server poll hydrates a fresh sim and usually reuses cached grids) */
- gridTerrain(sea,u){const w=this.world,c=sea?this._seaTerrain:this._landTerrain;if(c&&c.w===w)return this.terrainMask(sea,u);const k=sea?'_seaBuilds':'_landBuilds';this[k]=this[k]?.w===w?{w,n:this[k].n+1}:{w,n:1};return this[k].n>=2?this.terrainMask(sea,u):false}
+ gridTerrain(sea,u){if(this._navRoom)return false;const w=this.world,c=sea?this._seaTerrain:this._landTerrain;if(c&&c.w===w)return this.terrainMask(sea,u);const k=sea?'_seaBuilds':'_landBuilds';this[k]=this[k]?.w===w?{w,n:this[k].n+1}:{w,n:1};return this[k].n>=2?this.terrainMask(sea,u):false}
  /* v44: static land terrain at 48 px cell centres, cached per world (worlds are only edited while they are generated; the signature catches those edits) */
  terrainSig(w){return [w.width,w.height,w.style,w.layout,w.geography,w.lakes?.length,w.cliffs?.length,w.dryCells?.length,w.starts?.length].join('|')}
  terrainMask(sea=false,probe=null){const w=this.world,sig=this.terrainSig(w);let c=sea?this._seaTerrain:this._landTerrain;if(c&&c.w===w&&c.sig===sig&&c.cliffs===w.cliffs&&c.dry===w.dryCells&&c.objective===w.objective)return c;const cols=Math.ceil(w.width/48),rows=Math.ceil(w.height/48),mask=new Uint8Array(cols*rows);for(let y=0;y<rows;y++)for(let x=0;x<cols;x++)mask[y*cols+x]=this.blockedTerrain(x*48+24,y*48+24,sea?probe:null)?1:0;return this[sea?'_seaTerrain':'_landTerrain']={w,sig,cliffs:w.cliffs,dry:w.dryCells,objective:w.objective,cols,mask}}
- /* P0/P5: a long-lived sim (not a server poll, which hydrates a fresh sim for a few steps) fills the land/sea terrain masks
-    and 48 px interior-cell classifiers a few rows per step (<1 ms/step), eliminating both tick-1 / snapshot-restore spikes
-    and server-poll rebuilds. Cache only: holds the exact same blockedTerrain() answers. */
- prewarmTerrain(){const w=this.world;if(!w||this._navRoom)return;const lakesLen=w.lakes?.length||0,cliffsLen=w.cliffs?.length||0,dryLen=w.dryCells?.length||0;
-  let seaCount=0;for(let i=0;i<this.s.units.length;i++)if(this.sea(this.s.units[i])&&++seaCount>=24)break;
-  const domains=seaCount>=24?[false,true]:[false];
-  for(const sea of domains){const c=sea?this._seaTerrain:this._landTerrain;if(!(c&&c.w===w)){let job=this._terrainJob;if(!job||job.w!==w||job.sea!==sea||job.phase!=='mask'){const cols=Math.ceil(w.width/48),rows=Math.ceil(w.height/48);job=this._terrainJob={phase:'mask',w,sea,cols,rows,y:0,mask:new Uint8Array(cols*rows)}}
-   const probe=sea?{kind:'fishingboat',team:-2}:null,end=Math.min(job.rows,job.y+4);for(;job.y<end;job.y++)for(let x=0;x<job.cols;x++)job.mask[job.y*job.cols+x]=this.blockedTerrain(x*48+24,job.y*48+24,probe)?1:0;
-   if(job.y>=job.rows){this._terrainJob=null;const sig=this.terrainSig(w);this[sea?'_seaTerrain':'_landTerrain']={w,sig,cliffs:w.cliffs,dry:w.dryCells,objective:w.objective,cols:job.cols,mask:job.mask}}return}
-   const fcKey=sea?'_terrainFastSea':'_terrainFastLand',fc=this[fcKey];if(!(fc&&fc.w===w&&fc.lakesLen===lakesLen&&fc.cliffs===w.cliffs&&fc.cliffsLen===cliffsLen&&fc.dry===w.dryCells&&fc.dryLen===dryLen&&fc.obj===w.objective)){let job=this._terrainJob;const cols=c.cols,rows=Math.ceil(w.height/48);if(!job||job.w!==w||job.sea!==sea||job.phase!=='class'||job.base!==c.mask){job=this._terrainJob={phase:'class',w,sea,cols,rows,y:0,base:c.mask,dry:dryLen?new Set(w.dryCells):null,cells:new Uint8Array(cols*rows)}}
-   const probe=sea?{kind:'fishingboat',team:-2}:null,base=job.base,dry=job.dry,cells=job.cells,end=Math.min(rows,job.y+2);
-   for(;job.y<end;job.y++){const y=job.y;for(let x=0;x<cols;x++){const i=y*cols+x;if(x===0||y===0||x===cols-1||y===rows-1){cells[i]=2;continue}const v=base[i];let same=true;for(let dy=-1;dy<=1&&same;dy++)for(let dx=-1;dx<=1;dx++){const j=(y+dy)*cols+(x+dx);if(base[j]!==v||(dry&&dry.has(j))){same=false;break}}if(same){const x0=x*48,y0=y*48;if((this.blockedTerrain(x0,y0,probe)?1:0)!==v||(this.blockedTerrain(x0+47.999,y0,probe)?1:0)!==v||(this.blockedTerrain(x0,y0+47.999,probe)?1:0)!==v||(this.blockedTerrain(x0+47.999,y0+47.999,probe)?1:0)!==v)same=false}cells[i]=same?v:2}}
-   if(job.y>=rows){this._terrainJob=null;this[fcKey]={w,lakesLen,cliffs:w.cliffs,cliffsLen,dry:w.dryCells,dryLen,obj:w.objective,cols,rows,cells}}return}}}
+ /* Long-lived clients prepare a few rows at a time. Server hydrates always use exact terrain. */
+ prewarmTerrain(){const w=this.world;if(!w||this._navRoom||this.terrainClassReady(false))return;
+  let job=this._terrainJob;
+  if(!job||!this.terrainJobMatches(job,w))job=this._terrainJob=this.terrainClassJob();
+  this.fillTerrainClass(job,2);
+  if(job.y===job.rows){this._terrainFastLand=job;this._terrainJob=null}}
  blockedTerrain(x,y,u){if(!K.worldPlayable(this.world,x,y))return true;if(this.air(u))return false;return !!(this.sea(u)?(!K.worldWater(this.world,x,y)||u?.kind==='carrier'&&!K.carrierWaterClear?.(this.world,x,y)||K.worldBridge?.(this.world,x,y,36)):(K.worldWater(this.world,x,y)&&!K.worldBridge?.(this.world,x,y))||K.worldRocky(this.world,x,y))}
  buildingGrid(){const P0=artProfiles(),ng=this._bldGrid||(this._bldGrid=new Commands.BuildingSpatialGrid(192));return ng.ensure(this.s.buildings,D,P0,this.world?.width||M.width,this.world?.height||M.height)}
  buildingClear(x,y,pad){const g=this.buildingGrid(),list=g.at(x,y);if(!list)return true;for(let i=0;i<list.length;i++){const b=list[i];if(b.hp<=0)continue;const dx=b.x-x,dy=b.y-y,lim=D[b.kind].r+pad;if(dx*dx+dy*dy<lim*lim)return false}return true}

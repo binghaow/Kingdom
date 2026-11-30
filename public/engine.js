@@ -73,10 +73,11 @@ class Sim{
  blocked(x,y){return x<20||y<20||x>MAP.width-20||y>MAP.height-20||river(x,y)||this.s.buildings.some(b=>b.hp>0&&distance(b,{x,y})<D[b.kind].r+9)}
  separateCrowd(){const g=this._unitGrid||(this._unitGrid=new Commands.UnitSpatialGrid(128));this._unitGridDirty=false;return g.separateCrowd(this,this.s.units,D,MAP.width,MAP.height)}
  invalidateUnitGrid(){this._unitGridDirty=true;this._rosterGridDirty=true}
- unitGrid(force=false){let g=this._unitGrid;if(!g)g=this._unitGrid=new Commands.UnitSpatialGrid(128);const units=this.s.units;if(this._inTick){if(!force&&!this._unitGridDirty&&g.head&&g.ref===units&&g.count===units.length&&g.worldW===MAP.width&&g.worldH===MAP.height)return g;this._unitGridDirty=false;g.rebuild(units,D,MAP.width,MAP.height);return g}const dirty=force||!!this._unitGridDirty;this._unitGridDirty=false;return g.ensure(units,D,MAP.width,MAP.height,dirty)}
- /* P5-2: typed active unit buckets cached by (s.units, length) — unit.kind is immutable after spawn, so 30+ pipeline systems
-    iterate only relevant roles (heroes, wildlife, monsters, air, transports, engineers, siegewagons) instead of scanning all 1000 units. */
- unitBuckets(){const us=this.s.units;let b=this._unitBuckets;if(b&&b.u===us&&b.n===us.length)return b;
+ unitGrid(force=false){let g=this._unitGrid;if(!g)g=this._unitGrid=new Commands.UnitSpatialGrid(128);
+  const dirty=force||!!this._unitGridDirty;this._unitGridDirty=false;return g.ensure(this.s.units,D,MAP.width,MAP.height,dirty)}
+ /* Role membership is stable across movement, boarding and damage. The pipeline changes the roster
+    by appending or replacing its array. Outside the pipeline, a caller can replace a slot in place. */
+ unitBuckets(){const us=this.s.units;let b=this._unitBuckets;if(this._inTick&&b&&b.u===us&&b.n===us.length)return b;
   const heroes=[],wildlife=[],monsters=[],air=[],transports=[],engineers=[],siegeWagons=[],carriers=[];
   for(let i=0;i<us.length;i++){const u=us[i],k=u.kind,d=D[k];if(!d)continue;
    if(d.hero)heroes.push(u);if(d.wildlife)wildlife.push(u);if(d.monster)monsters.push(u);
@@ -91,9 +92,19 @@ class Sim{
     - Versioned (pathAlgo === 2): when >= 8 alive units in serialized s.units share the same open goal cell, ALL of them
       use canonical integer-weight FlowFieldCache.getOrBuild() — pure function of serialized state, zero dependence on
       cache warmth or query history (cold/warm & snapshot-restored peers produce bit-identical paths). */
- _goalCellCount(goalCell,cols,rows){const s=this.s,tk=this._ticks|0;let c=this._goalCounts;if(!c||c.tk!==tk||c.cols!==cols||c.rows!==rows||c.u!==s.units||c.n!==s.units.length){const map=new Map(),us=s.units,cell=MAP.cell;for(let i=0;i<us.length;i++){const u=us[i];if(u.hp<=0||u.embarkedOn)continue;const o=u.order;if(!o)continue;let gx,gy;if(o.x!==undefined&&o.y!==undefined){gx=clamp(Math.floor(o.x/cell),0,cols-1);gy=clamp(Math.floor(o.y/cell),0,rows-1)}else if(o.id){const t=this.byId(o.id);if(!t)continue;gx=clamp(Math.floor(t.x/cell),0,cols-1);gy=clamp(Math.floor(t.y/cell),0,rows-1)}else continue;const k=gy*cols+gx;map.set(k,(map.get(k)||0)+1)}c=this._goalCounts={tk,cols,rows,u:us,n:us.length,map}}return c.map.get(goalCell)||0}
+ _sharesPathGoal(goalCell,cols,rows){const s=this.s,cell=MAP.cell;
+  const matches=p=>clamp(Math.floor(p.y/cell),0,rows-1)*cols+clamp(Math.floor(p.x/cell),0,cols-1)===goalCell;
+  let count=0,targets;
+  for(const u of s.units){if(u.hp<=0||u.embarkedOn||!u.order)continue;
+   const o=u.order;
+   if(o.x!==undefined&&o.y!==undefined){if(!matches(o))continue}
+   else{if(!o.id)continue;
+    if(!targets){targets=new Set();for(const list of [s.units,s.buildings,s.nodes])for(const entity of list)if(matches(entity))targets.add(entity.id)}
+    if(!targets.has(o.id))continue}
+   if(++count===8)return true}
+  return false}
  findPath(u,tx,ty){const g=this.getGrid(u),cell=MAP.cell,cols=MAP.width/cell,rows=MAP.height/cell,sx=clamp(Math.floor(u.x/cell),0,cols-1),sy=clamp(Math.floor(u.y/cell),0,rows-1),ex=clamp(Math.floor(tx/cell),0,cols-1),ey=clamp(Math.floor(ty/cell),0,rows-1);if(!this.s)return Sim.prototype.findPathAStar.call(this,u,tx,ty);const start=sy*cols+sx,end=ey*cols+ex,total=cols*rows;
-  if(this.s.pathAlgo===2&&!this._navRoom&&!g[end]&&start!==end&&!g[start]&&this._goalCellCount(end,cols,rows)>=8){const regions=pathRegions(g,cols,rows);if(regions[start]!==regions[end]){if(getPerfSink())this._perfPathExpanded=0;return []}const ff=this._flowFields||(this._flowFields=new Commands.FlowFieldCache({maxFields:24}));const field=ff.getOrBuild(g,cols,rows,end);if(getPerfSink())this._perfPathExpanded=0;return ff.trace(field,cols,start,cell)}
+  if(this.s.pathAlgo===2&&!g[end]&&start!==end&&!g[start]&&this._sharesPathGoal(end,cols,rows)){const regions=pathRegions(g,cols,rows);if(regions[start]!==regions[end]){if(getPerfSink())this._perfPathExpanded=0;return []}const ff=this._flowFields||(this._flowFields=new Commands.FlowFieldCache({maxFields:24}));const field=ff.getOrBuild(g,cols,rows,end);if(getPerfSink())this._perfPathExpanded=0;return ff.trace(field,cols,start,cell)}
   const byGrid=this._pathMemoByGrid||(this._pathMemoByGrid=new WeakMap());let memo=byGrid.get(g);if(!memo||memo.cols!==cols||memo.rows!==rows){memo={cols,rows,map:new Map()};byGrid.set(g,memo)}const key=g[end]?start+':'+tx+','+ty:start*total+end,hit=memo.map.get(key);if(hit){if(getPerfSink())this._perfPathExpanded=0;return hit.map(p=>({x:p.x,y:p.y}))}
   if(!g[end]&&start!==end&&!g[start]){const regions=pathRegions(g,cols,rows);if(regions[start]!==regions[end]){if(getPerfSink())this._perfPathExpanded=0;memo.map.set(key,[]);return []}}
   const path=(this.findPathAStar||Sim.prototype.findPathAStar).call(this,u,tx,ty);if(memo.map.size>=4096)memo.map.delete(memo.map.keys().next().value);memo.map.set(key,path.map(p=>({x:p.x,y:p.y})));return path}
@@ -108,6 +119,10 @@ class Sim{
  /* P0: walk() path queries share a per-step budget, charged 1 + waypoints/20 per query (long paths expand more A* nodes): fresh paths may
     start while less than PATH_BUDGET is spent, periodic repaths of units that still have a path only below PATH_REFRESH (they keep following
     the old path and retry next step). Units are served in units-array order, so the result depends only on the simulation state. */
+ canFollowWalkPath(u,target,dt){const goal=this._goalTuple?.get(u.id),budget=this._pathBudget;
+  return !!(goal&&this.pathGoals?.get(u.id)===goal.k&&goal.id===(target.id??'')&&
+    goal.cx===Math.floor(target.x/MAP.cell)&&goal.cy===Math.floor(target.y/MAP.cell)&&
+    (u.repath>dt||budget?.time===this.s.time&&budget.n>=PATH_REFRESH))}
  pathBudget(u){const b=this._pathBudget,t=this.s?.time;if(!b||b.time!==t){this._pathBudget={time:t,n:0};return true}return b.n<(u.path?.length?PATH_REFRESH:PATH_BUDGET)}
  walk(u,target,stop,dt){const failures=this.pathFailures??(this.pathFailures=new Map()),goals=this.pathGoals??(this.pathGoals=new Map());const tdx=u.x-target.x,tdy=u.y-target.y;if(tdx*tdx+tdy*tdy<=stop*stop){u.path=[];if(failures.size)failures.delete(u.id);if(goals.size)goals.delete(u.id);this.walkStall?.delete(u.id);if(u.drift)u.drift=undefined;return true}const cell=MAP.cell,tid=target.id??'',tcx=Math.floor(target.x/cell),tcy=Math.floor(target.y/cell),gt=this._goalTuple||(this._goalTuple=new Map());let rec=gt.get(u.id),key,goalChanged=false;if(rec&&rec.id===tid&&rec.cx===tcx&&rec.cy===tcy)key=rec.k;else{key=tid+':'+tcx+':'+tcy;goalChanged=true;if(rec){rec.id=tid;rec.cx=tcx;rec.cy=tcy;rec.k=key}else gt.set(u.id,{id:tid,cx:tcx,cy:tcy,k:key})}let failed=failures.size?failures.get(u.id):undefined;if(goalChanged||!goals.has(u.id))goals.set(u.id,key);if(failed&&failed.key!==key){failures.delete(u.id);failed=undefined;u.repath=0}u.repath=(u.repath||0)-dt;if(!u.path.length&&failed&&u.repath>0)return false;if((!u.path.length||u.repath<=0)&&this.pathBudget(u)){u.path=this.findPath(u,target.x,target.y);this._pathBudget.n+=1+u.path.length/20;u.repath=1.8;if(u.path.length){if(failed)failures.delete(u.id)}else failures.set(u.id,{key})}if(!u.path.length)return false;const p=u.path[0],dx=p.x-u.x,dy=p.y-u.y,d=Math.hypot(dx,dy),step=this.stat(u,'speed')*dt,oldX=u.x,oldY=u.y;if(d<=step+1){u.x=p.x;u.y=p.y;u.path.shift();const ot=u.order?.type;if(!u.path.length&&(ot==='move'||ot==='advance')){this.walkStall?.delete(u.id);return true}}else{u.x+=dx/d*step;u.y+=dy/d*step;u.facing=dx>0?1:-1}
  // Unit separation can pin a mover against a crowded exit. After a short stall,
@@ -226,7 +241,7 @@ function pipelineFor(Ctor){const own=Object.prototype.hasOwnProperty.call(Ctor,'
  Object.defineProperty(Ctor,'__pipeline',{value:{gen:pipeGen,list},configurable:true,writable:true});return list}
 const perfNow=typeof performance!=='undefined'&&performance.now?()=>performance.now():null;
 function runPipeline(sim,dt){const list=pipelineFor(sim.constructor),c={},prof=sim._sysProfile||globalProf;let skipFrom=null;
- sim._inTick=true;sim._unitGridDirty=true;
+ sim._inTick=true;sim._unitGridDirty=true;sim._unitBuckets=null;
  try{for(let i=0;i<list.length;i++){const x=list[i];if(skipFrom!==null&&(x.kind==='pre'||x.depth>=skipFrom))continue;
   let r;if(prof&&perfNow){const t0=perfNow();r=x.fn.call(sim,dt,c);const ms=perfNow()-t0,e=prof[x.name]||(prof[x.name]={ms:0,n:0,max:0});e.ms+=ms;e.n++;if(ms>e.max)e.max=ms}else r=x.fn.call(sim,dt,c);
   if(x.name==='units')sim._unitGridDirty=true;

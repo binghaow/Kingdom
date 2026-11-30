@@ -17,8 +17,8 @@ class Fortification extends Base{
    /* P5-2: flat interior-free walk fast-path — bypasses the 5-layer walk inheritance chain (fortification -> workWalk ->
       siege.walk -> siege.navigate -> engine.walk) for open-field land units stepping along an active path with no repath,
       no walls, no stall, and interior-free start/end cells. Preserves bit-identical IEEE-754 stepping and drift updates. */
-   const path=u.path,pb=this._pathBudget;
-   if(path&&path.length>0&&(u.repath>dt||(pb&&pb.time===this.s.time&&pb.n>=18))){
+   const path=u.path;
+   if(path?.length&&this.canFollowWalkPath(u,p,dt)){
     const d=D[u.kind],pk=p.kind,pd=pk?D[pk]:null;
     if(d&&d.domain!=='air'&&d.domain!=='sea'&&u.kind!=='ant'&&u.kind!=='carrier'&&(!pd||(!pd.building&&!pd.monster&&pd.domain!=='sea'&&!d.minRange))&&(!this.pathFailures||!this.pathFailures.size||!this.pathFailures.has(u.id))&&(!this.walkStall||!this.walkStall.size||!this.walkStall.has(u.id))){
      const tdx=u.x-p.x,tdy=u.y-p.y;

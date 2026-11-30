@@ -43,7 +43,7 @@ const pct=(a,p)=>{const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,M
    // stage breakdown on this exact state (5 repetitions, CPU ms)
    const T={decode:[],hydrate:[],firstTickAfterHydrate:[],firstTickCached:[],tickWarm:[],persist:[],encode:[],snapshot:[],respStringify:[]};
    for(let k=0;k<5;k++){let a=cpu();const d=await S.decode(pl);T.decode.push(cpu()-a);a=cpu();const hs=K.networkHydrate(d.state);T.hydrate.push(cpu()-a);a=cpu();hs.tick(.1);T.firstTickAfterHydrate.push(cpu()-a);const hc=K.networkHydrate(d.state,{room:id});a=cpu();hc.tick(.1);T.firstTickCached.push(cpu()-a);a=cpu();hs.tick(.1);T.tickWarm.push(cpu()-a);a=cpu();K.networkPersistent(hs);T.persist.push(cpu()-a);a=cpu();await S.encode(d);T.encode.push(cpu()-a);a=cpu();const v=K.networkSnapshot(hs,0,0);T.snapshot.push(cpu()-a);a=cpu();JSON.stringify({view:v});T.respStringify.push(cpu()-a)}
-   stages=Object.fromEntries(Object.entries(T).map(([k,v])=>[k,+pct(v,.5).toFixed(1)]));
+   stages=Object.fromEntries(Object.entries(T).map(([k,v])=>[k,pct(v,.5)]));
    const o={label,units:rm.state.units.length,buildings:rm.state.buildings.length,nodes:rm.state.nodes.length,n:polls.length,cpuMeanMs:+mean(polls).toFixed(1),cpuP50:+pct(polls,.5).toFixed(1),cpuP95:+pct(polls,.95).toFixed(1),cpuMax:+Math.max(...polls).toFixed(1),respKB:+(mean(bytes)/1024).toFixed(1),respGzKB:+(mean(respGz)/1024).toFixed(1),storedGzKB:+(gz/1024).toFixed(1),storedRawKB:+(raw/1024).toFixed(1),stages};
    console.log(JSON.stringify(o));results.push(o);
    room=rm;sim=K.networkHydrate(rm.state); // continue from what the server wrote

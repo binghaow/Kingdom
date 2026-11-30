@@ -1368,23 +1368,16 @@
           unitGrid(force = false) {
             let g = this._unitGrid;
             if (!g) g = this._unitGrid = new Commands.UnitSpatialGrid(128);
-            const units = this.s.units;
-            if (this._inTick) {
-              if (!force && !this._unitGridDirty && g.head && g.ref === units && g.count === units.length && g.worldW === MAP.width && g.worldH === MAP.height) return g;
-              this._unitGridDirty = false;
-              g.rebuild(units, D, MAP.width, MAP.height);
-              return g;
-            }
             const dirty = force || !!this._unitGridDirty;
             this._unitGridDirty = false;
-            return g.ensure(units, D, MAP.width, MAP.height, dirty);
+            return g.ensure(this.s.units, D, MAP.width, MAP.height, dirty);
           }
-          /* P5-2: typed active unit buckets cached by (s.units, length) — unit.kind is immutable after spawn, so 30+ pipeline systems
-             iterate only relevant roles (heroes, wildlife, monsters, air, transports, engineers, siegewagons) instead of scanning all 1000 units. */
+          /* Role membership is stable across movement, boarding and damage. The pipeline changes the roster
+             by appending or replacing its array. Outside the pipeline, a caller can replace a slot in place. */
           unitBuckets() {
             const us = this.s.units;
             let b = this._unitBuckets;
-            if (b && b.u === us && b.n === us.length) return b;
+            if (this._inTick && b && b.u === us && b.n === us.length) return b;
             const heroes = [], wildlife = [], monsters = [], air = [], transports = [], engineers = [], siegeWagons = [], carriers = [];
             for (let i = 0; i < us.length; i++) {
               const u = us[i], k = u.kind, d = D[k];
@@ -1442,38 +1435,32 @@
              - Versioned (pathAlgo === 2): when >= 8 alive units in serialized s.units share the same open goal cell, ALL of them
                use canonical integer-weight FlowFieldCache.getOrBuild() — pure function of serialized state, zero dependence on
                cache warmth or query history (cold/warm & snapshot-restored peers produce bit-identical paths). */
-          _goalCellCount(goalCell, cols, rows) {
-            const s = this.s, tk = this._ticks | 0;
-            let c = this._goalCounts;
-            if (!c || c.tk !== tk || c.cols !== cols || c.rows !== rows || c.u !== s.units || c.n !== s.units.length) {
-              const map = /* @__PURE__ */ new Map(), us = s.units, cell = MAP.cell;
-              for (let i = 0; i < us.length; i++) {
-                const u = us[i];
-                if (u.hp <= 0 || u.embarkedOn) continue;
-                const o = u.order;
-                if (!o) continue;
-                let gx, gy;
-                if (o.x !== void 0 && o.y !== void 0) {
-                  gx = clamp(Math.floor(o.x / cell), 0, cols - 1);
-                  gy = clamp(Math.floor(o.y / cell), 0, rows - 1);
-                } else if (o.id) {
-                  const t = this.byId(o.id);
-                  if (!t) continue;
-                  gx = clamp(Math.floor(t.x / cell), 0, cols - 1);
-                  gy = clamp(Math.floor(t.y / cell), 0, rows - 1);
-                } else continue;
-                const k = gy * cols + gx;
-                map.set(k, (map.get(k) || 0) + 1);
+          _sharesPathGoal(goalCell, cols, rows) {
+            const s = this.s, cell = MAP.cell;
+            const matches = (p) => clamp(Math.floor(p.y / cell), 0, rows - 1) * cols + clamp(Math.floor(p.x / cell), 0, cols - 1) === goalCell;
+            let count = 0, targets;
+            for (const u of s.units) {
+              if (u.hp <= 0 || u.embarkedOn || !u.order) continue;
+              const o = u.order;
+              if (o.x !== void 0 && o.y !== void 0) {
+                if (!matches(o)) continue;
+              } else {
+                if (!o.id) continue;
+                if (!targets) {
+                  targets = /* @__PURE__ */ new Set();
+                  for (const list of [s.units, s.buildings, s.nodes]) for (const entity of list) if (matches(entity)) targets.add(entity.id);
+                }
+                if (!targets.has(o.id)) continue;
               }
-              c = this._goalCounts = { tk, cols, rows, u: us, n: us.length, map };
+              if (++count === 8) return true;
             }
-            return c.map.get(goalCell) || 0;
+            return false;
           }
           findPath(u, tx, ty) {
             const g = this.getGrid(u), cell = MAP.cell, cols = MAP.width / cell, rows = MAP.height / cell, sx = clamp(Math.floor(u.x / cell), 0, cols - 1), sy = clamp(Math.floor(u.y / cell), 0, rows - 1), ex = clamp(Math.floor(tx / cell), 0, cols - 1), ey = clamp(Math.floor(ty / cell), 0, rows - 1);
             if (!this.s) return Sim.prototype.findPathAStar.call(this, u, tx, ty);
             const start = sy * cols + sx, end = ey * cols + ex, total = cols * rows;
-            if (this.s.pathAlgo === 2 && !this._navRoom && !g[end] && start !== end && !g[start] && this._goalCellCount(end, cols, rows) >= 8) {
+            if (this.s.pathAlgo === 2 && !g[end] && start !== end && !g[start] && this._sharesPathGoal(end, cols, rows)) {
               const regions = pathRegions(g, cols, rows);
               if (regions[start] !== regions[end]) {
                 if (getPerfSink()) this._perfPathExpanded = 0;
@@ -1588,6 +1575,10 @@
           /* P0: walk() path queries share a per-step budget, charged 1 + waypoints/20 per query (long paths expand more A* nodes): fresh paths may
              start while less than PATH_BUDGET is spent, periodic repaths of units that still have a path only below PATH_REFRESH (they keep following
              the old path and retry next step). Units are served in units-array order, so the result depends only on the simulation state. */
+          canFollowWalkPath(u, target, dt) {
+            const goal = this._goalTuple?.get(u.id), budget = this._pathBudget;
+            return !!(goal && this.pathGoals?.get(u.id) === goal.k && goal.id === (target.id ?? "") && goal.cx === Math.floor(target.x / MAP.cell) && goal.cy === Math.floor(target.y / MAP.cell) && (u.repath > dt || budget?.time === this.s.time && budget.n >= PATH_REFRESH));
+          }
           pathBudget(u) {
             const b = this._pathBudget, t = this.s?.time;
             if (!b || b.time !== t) {
@@ -2235,6 +2226,7 @@
           let skipFrom = null;
           sim._inTick = true;
           sim._unitGridDirty = true;
+          sim._unitBuckets = null;
           try {
             for (let i = 0; i < list.length; i++) {
               const x = list[i];
@@ -4839,52 +4831,55 @@
             if (air) return false;
             return this.blockedBuildings(x, y, u);
           }
-          /* P5-1: exact 48 px terrain cell classifier (0 = interior free, 1 = interior blocked, 2 = boundary -> exact blockedTerrain).
-             Hot paths use terrainClassReady(sea) (read-only lookup): never synchronously scans the whole map inside blocked()/walk(),
-             preventing 200-450 ms spikes on server hydrate polls (_navRoom) and on lockstep tick-1 / snapshot-restore. Long-lived sims
-             (!this._navRoom) fill it progressively at 4 rows/step via prewarmTerrain(). terrainClass(sea) remains available for
-             explicit/test synchronous builds and returns identical answers to blockedTerrain(). */
+          /* Only accelerate cells whose entire rectangle is proven playable, dry and clear.
+             Curved boundaries can cross a cell between otherwise identical samples. */
           terrainClassReady(sea) {
-            const w = this.world;
-            if (!w || this._navRoom) return null;
-            const c = this[sea ? "_terrainFastSea" : "_terrainFastLand"];
-            if (!c) return null;
-            const lakesLen = w.lakes?.length || 0, cliffsLen = w.cliffs?.length || 0, dryLen = w.dryCells?.length || 0;
-            if (c.w === w && c.lakesLen === lakesLen && c.cliffs === w.cliffs && c.cliffsLen === cliffsLen && c.dry === w.dryCells && c.dryLen === dryLen && c.obj === w.objective) return c;
-            this[sea ? "_terrainFastSea" : "_terrainFastLand"] = null;
-            return null;
+            const w = this.world, c = this._terrainFastLand;
+            if (sea || !w || this._navRoom || !c) return null;
+            return this.terrainJobMatches(c, w) ? c : null;
+          }
+          terrainJobMatches(c, w) {
+            return c.w === w && c.cliffs === w.cliffs && c.cliffsLen === w.cliffs.length && c.lakes === w.lakes && c.lakesLen === w.lakes.length;
+          }
+          terrainClassJob() {
+            const w = this.world, cols = Math.ceil(w.width / 48), rows = Math.ceil(w.height / 48);
+            return { w, cols, rows, y: 0, cliffs: w.cliffs, cliffsLen: w.cliffs.length, lakes: w.lakes, lakesLen: w.lakes.length, cells: new Uint8Array(cols * rows).fill(2) };
+          }
+          fillTerrainClass(job, limit) {
+            const { w, cols, rows, cells } = job;
+            if (w.geography !== 2) {
+              job.y = rows;
+              return;
+            }
+            const end = Math.min(rows, job.y + limit), hasRiver = w.style === "coast" || w.style === "river";
+            const riverRadius = Math.max(150, w.width * 0.021) + w.width * 0.045 * 4 * Math.PI / w.height * 24;
+            const features = [...w.lakes, ...w.cliffs];
+            for (; job.y < end; job.y++) {
+              const y = job.y * 48, y1 = y + 48;
+              const dy = (Math.abs(y + 24 - w.height / 2) + 24) / (w.height * 0.48);
+              if (w.style === "coast" && y1 >= w.height * (w.layout === "straits" ? 0.54 : 0.725) - 1e-7) continue;
+              const river = hasRiver ? K2.riverCenter(w, y + 24) : 0;
+              for (let col = 0; col < cols; col++) {
+                const x = col * 48, x1 = x + 48, dx = (Math.abs(x + 24 - w.width / 2) + 24) / (w.width * 0.48);
+                if (dx * dx + dy * dy >= 0.94 * 0.94 - 1e-10) continue;
+                if (hasRiver && x1 >= river - riverRadius - 1e-7 && x <= river + riverRadius + 1e-7) continue;
+                if (features.some((e) => x1 >= e.x - e.rx && x <= e.x + e.rx && y1 >= e.y - e.ry && y <= e.y + e.ry)) continue;
+                cells[job.y * cols + col] = 0;
+              }
+            }
           }
           terrainClass(sea) {
             const ready = this.terrainClassReady(sea);
             if (ready) return ready;
-            const w = this.world;
-            if (!w || this._navRoom || !(this._ticks > 0)) return null;
-            const key = sea ? "_terrainFastSea" : "_terrainFastLand", lakesLen = w.lakes?.length || 0, cliffsLen = w.cliffs?.length || 0, dryLen = w.dryCells?.length || 0, probe = sea ? { kind: "fishingboat", team: -2 } : null, base = this.terrainMask(sea, probe).mask, cols = Math.ceil(w.width / 48), rows = Math.ceil(w.height / 48), dry = dryLen ? new Set(w.dryCells) : null, cells = new Uint8Array(cols * rows);
-            for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-              const i = y * cols + x;
-              if (x === 0 || y === 0 || x === cols - 1 || y === rows - 1) {
-                cells[i] = 2;
-                continue;
-              }
-              const v = base[i];
-              let same = true;
-              for (let dy = -1; dy <= 1 && same; dy++) for (let dx = -1; dx <= 1; dx++) {
-                const j = (y + dy) * cols + (x + dx);
-                if (base[j] !== v || dry && dry.has(j)) {
-                  same = false;
-                  break;
-                }
-              }
-              if (same) {
-                const x0 = x * 48, y0 = y * 48;
-                if ((this.blockedTerrain(x0, y0, probe) ? 1 : 0) !== v || (this.blockedTerrain(x0 + 47.999, y0, probe) ? 1 : 0) !== v || (this.blockedTerrain(x0, y0 + 47.999, probe) ? 1 : 0) !== v || (this.blockedTerrain(x0 + 47.999, y0 + 47.999, probe) ? 1 : 0) !== v) same = false;
-              }
-              cells[i] = same ? v : 2;
-            }
-            return this[key] = { w, lakesLen, cliffs: w.cliffs, cliffsLen, dry: w.dryCells, dryLen, obj: w.objective, cols, rows, cells };
+            if (!this.world || this._navRoom || !(this._ticks > 0)) return null;
+            const job = this.terrainClassJob();
+            if (sea) return job;
+            this.fillTerrainClass(job, job.rows);
+            return this._terrainFastLand = job;
           }
           /* v44: the terrain mask is worth computing from the second grid build of a world on this instance (a server poll hydrates a fresh sim and usually reuses cached grids) */
           gridTerrain(sea, u) {
+            if (this._navRoom) return false;
             const w = this.world, c = sea ? this._seaTerrain : this._landTerrain;
             if (c && c.w === w) return this.terrainMask(sea, u);
             const k = sea ? "_seaBuilds" : "_landBuilds";
@@ -4903,71 +4898,16 @@
             for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) mask[y * cols + x] = this.blockedTerrain(x * 48 + 24, y * 48 + 24, sea ? probe : null) ? 1 : 0;
             return this[sea ? "_seaTerrain" : "_landTerrain"] = { w, sig, cliffs: w.cliffs, dry: w.dryCells, objective: w.objective, cols, mask };
           }
-          /* P0/P5: a long-lived sim (not a server poll, which hydrates a fresh sim for a few steps) fills the land/sea terrain masks
-             and 48 px interior-cell classifiers a few rows per step (<1 ms/step), eliminating both tick-1 / snapshot-restore spikes
-             and server-poll rebuilds. Cache only: holds the exact same blockedTerrain() answers. */
+          /* Long-lived clients prepare a few rows at a time. Server hydrates always use exact terrain. */
           prewarmTerrain() {
             const w = this.world;
-            if (!w || this._navRoom) return;
-            const lakesLen = w.lakes?.length || 0, cliffsLen = w.cliffs?.length || 0, dryLen = w.dryCells?.length || 0;
-            let seaCount = 0;
-            for (let i = 0; i < this.s.units.length; i++) if (this.sea(this.s.units[i]) && ++seaCount >= 24) break;
-            const domains = seaCount >= 24 ? [false, true] : [false];
-            for (const sea of domains) {
-              const c = sea ? this._seaTerrain : this._landTerrain;
-              if (!(c && c.w === w)) {
-                let job = this._terrainJob;
-                if (!job || job.w !== w || job.sea !== sea || job.phase !== "mask") {
-                  const cols = Math.ceil(w.width / 48), rows = Math.ceil(w.height / 48);
-                  job = this._terrainJob = { phase: "mask", w, sea, cols, rows, y: 0, mask: new Uint8Array(cols * rows) };
-                }
-                const probe = sea ? { kind: "fishingboat", team: -2 } : null, end = Math.min(job.rows, job.y + 4);
-                for (; job.y < end; job.y++) for (let x = 0; x < job.cols; x++) job.mask[job.y * job.cols + x] = this.blockedTerrain(x * 48 + 24, job.y * 48 + 24, probe) ? 1 : 0;
-                if (job.y >= job.rows) {
-                  this._terrainJob = null;
-                  const sig = this.terrainSig(w);
-                  this[sea ? "_seaTerrain" : "_landTerrain"] = { w, sig, cliffs: w.cliffs, dry: w.dryCells, objective: w.objective, cols: job.cols, mask: job.mask };
-                }
-                return;
-              }
-              const fcKey = sea ? "_terrainFastSea" : "_terrainFastLand", fc = this[fcKey];
-              if (!(fc && fc.w === w && fc.lakesLen === lakesLen && fc.cliffs === w.cliffs && fc.cliffsLen === cliffsLen && fc.dry === w.dryCells && fc.dryLen === dryLen && fc.obj === w.objective)) {
-                let job = this._terrainJob;
-                const cols = c.cols, rows = Math.ceil(w.height / 48);
-                if (!job || job.w !== w || job.sea !== sea || job.phase !== "class" || job.base !== c.mask) {
-                  job = this._terrainJob = { phase: "class", w, sea, cols, rows, y: 0, base: c.mask, dry: dryLen ? new Set(w.dryCells) : null, cells: new Uint8Array(cols * rows) };
-                }
-                const probe = sea ? { kind: "fishingboat", team: -2 } : null, base = job.base, dry = job.dry, cells = job.cells, end = Math.min(rows, job.y + 2);
-                for (; job.y < end; job.y++) {
-                  const y = job.y;
-                  for (let x = 0; x < cols; x++) {
-                    const i = y * cols + x;
-                    if (x === 0 || y === 0 || x === cols - 1 || y === rows - 1) {
-                      cells[i] = 2;
-                      continue;
-                    }
-                    const v = base[i];
-                    let same = true;
-                    for (let dy = -1; dy <= 1 && same; dy++) for (let dx = -1; dx <= 1; dx++) {
-                      const j = (y + dy) * cols + (x + dx);
-                      if (base[j] !== v || dry && dry.has(j)) {
-                        same = false;
-                        break;
-                      }
-                    }
-                    if (same) {
-                      const x0 = x * 48, y0 = y * 48;
-                      if ((this.blockedTerrain(x0, y0, probe) ? 1 : 0) !== v || (this.blockedTerrain(x0 + 47.999, y0, probe) ? 1 : 0) !== v || (this.blockedTerrain(x0, y0 + 47.999, probe) ? 1 : 0) !== v || (this.blockedTerrain(x0 + 47.999, y0 + 47.999, probe) ? 1 : 0) !== v) same = false;
-                    }
-                    cells[i] = same ? v : 2;
-                  }
-                }
-                if (job.y >= rows) {
-                  this._terrainJob = null;
-                  this[fcKey] = { w, lakesLen, cliffs: w.cliffs, cliffsLen, dry: w.dryCells, dryLen, obj: w.objective, cols, rows, cells };
-                }
-                return;
-              }
+            if (!w || this._navRoom || this.terrainClassReady(false)) return;
+            let job = this._terrainJob;
+            if (!job || !this.terrainJobMatches(job, w)) job = this._terrainJob = this.terrainClassJob();
+            this.fillTerrainClass(job, 2);
+            if (job.y === job.rows) {
+              this._terrainFastLand = job;
+              this._terrainJob = null;
             }
           }
           blockedTerrain(x, y, u) {
@@ -5689,8 +5629,8 @@
           walk(u, p, stop, dt) {
             const wl = this.wallList();
             if (!wl.length) {
-              const path = u.path, pb = this._pathBudget;
-              if (path && path.length > 0 && (u.repath > dt || pb && pb.time === this.s.time && pb.n >= 18)) {
+              const path = u.path;
+              if (path?.length && this.canFollowWalkPath(u, p, dt)) {
                 const d = D[u.kind], pk = p.kind, pd = pk ? D[pk] : null;
                 if (d && d.domain !== "air" && d.domain !== "sea" && u.kind !== "ant" && u.kind !== "carrier" && (!pd || !pd.building && !pd.monster && pd.domain !== "sea" && !d.minRange) && (!this.pathFailures || !this.pathFailures.size || !this.pathFailures.has(u.id)) && (!this.walkStall || !this.walkStall.size || !this.walkStall.has(u.id))) {
                   const tdx = u.x - p.x, tdy = u.y - p.y;
@@ -8869,29 +8809,13 @@
           }
           /* P5: flat fast-path for the 4 hot stat keys (speed, range, damage, armor) — mathematically identical to the 9-layer
              super.stat() chain (engine -> empires -> dynasties -> worlds -> frontiers -> siege -> campaign -> economy -> v40),
-             with per-step team doctrine/nation table to avoid per-call string concat and object allocations. */
-          _teamMeta(team) {
-            const s = this.s;
-            if (this._tmTick !== this._ticks || this._tmRef !== s.tech) {
-              this._tmTick = this._ticks;
-              this._tmRef = s.tech;
-              const nLen = s.nations?.length || 0, arr = new Array(nLen);
-              for (let i = 0; i < nLen; i++) {
-                const t2 = s.tech[i] || {}, nid2 = s.nations?.[i], n2 = nid2 && K2.nations?.[nid2] ? nid2 : "britain";
-                arr[i] = { t: t2, n: n2, doc: t2["doctrine_" + n2] || 0 };
-              }
-              this._tmArr = arr;
-            }
-            if (team >= 0 && team < this._tmArr.length) return this._tmArr[team];
-            const t = s.tech[team] || {}, nid = s.nations?.[team], n = nid && K2.nations?.[nid] ? nid : "britain";
-            return { t, n, doc: t["doctrine_" + n] || 0 };
-          }
+             collapsing virtual dispatches into one pass; uncommon keys delegate to super.stat(). */
           stat(e, key) {
             const s = this.s, d = D[e.kind];
             if (!d || key === "hp") {
               return super.stat(e, key);
             }
-            const team = e.team, tm = this._teamMeta(team), t = tm.t, n = tm.n, doc = tm.doc, sea = d.domain === "sea", air = d.domain === "air";
+            const team = e.team, t = s.tech[team] || {}, nid = s.nations?.[team], n = nid && K2.nations?.[nid] ? nid : "britain", sea = d.domain === "sea", air = d.domain === "air", doc = t["doctrine_" + n] || 0;
             if (key === "speed") {
               let v = d.speed || 0;
               if (sea) v *= 1 + (t.navigation || 0) * 0.07;
