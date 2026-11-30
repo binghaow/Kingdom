@@ -113,4 +113,43 @@
 
 - **范围隔离**：仅在 `codex/p5-review-main-a9b8721`（基于 `main 6019b3b`）上修复；保留 `main` 全部 P4 审查修复（`src/sim/frames.js`、`src/sim/host.js`、`src/net/worker-lockstep.js`、`src/net/saves.js`、`public/network-ui.js` 零改动），未合并 `gemini/p5-thousand-units`，未带入 `314672c` 的 Android/dashboard 草稿；未推 `main`、未部署。
 - **合规影响**：无新增权限、无新增第三方依赖、无新增网络请求或数据采集。
-- **仍未验证项**：真机（iPhone / iPad Safari `/consistency.html` 与 `?perf=1` 帧率/发热/内存）、Linux 参考机重建基线后的跨提交性能对比、线上 Cloudflare Worker / D1 实网联机。
+- **仍未验证项**：真机（iPhone / iPad Safari `/consistency.html` 与 `?perf=1` 帧率/发热/内存）、同机 `main 6019b3b` 重建基线后的完整 `release-check`、`check-lockstep.cjs`（需 loopback 端口）、线上 Cloudflare Worker / D1 实网联机。
+
+---
+
+## 5. 2026-11-29 联机卡顿复盘、系统性整改与 P5 收口交接（供 Claude Code / Codex 审阅与上线测试）
+
+### 5.1 事故根因与门禁堵漏（`f1255c2`）
+- **联机反向优化根因**：原 P5 `public/siege.js` `terrainClass(sea)` 在任意 `Sim` 实例 `_ticks > 0` 后的首次 `blocked()` / `walk()` 同步扫描全图 5 采样（5–11 万次 `blockedTerrain`），且仅缓存于当前实例、未排除服务端短命 hydrate 实例（`_navRoom`）。导致联机服务端轮询从 P4 的 39/100 ms 暴涨至 246/466 ms（4.7×–6.3× 退化），锁步开局/快照恢复第 1 步亦卡顿 230 ms。
+- **门禁盲区**：`scripts/release/release-check.cjs` 在跨平台基线不匹配时仅报 `WARN` 并跳过全部退化判定输出 `0 FAIL`，掩盖了联机退化。
+- **整改措施**：
+  1. `public/siege.js` 热路径改用只读 `terrainClassReady(sea)`；`_navRoom` 服务端实例禁用建表；长命实例在 `_ticks >= 5` 后通过 `prewarmTerrain()` 按 4 行/步（mask）+ 2 行/步（class）渐进预热，且仅在海战规模（`seaCount >= 24`）时预热海域。
+  2. `public/engine.js` + `public/campaign.js`：`UnitSpatialGrid` 步内管线化 O(1) 复用（步外直接修改仍走 `ensure()` 全校验）；新增按 `(s.units, length)` 缓存的 `unitBuckets()` 消除 8 个管线系统每步全量空扫。
+  3. `scripts/release/net-cost.cjs` + `scripts/release/release-check.cjs`：跨平台基线不匹配默认判 **FAIL**；新增 4 项联机绝对红线（锁步 4 人 `coast_l` 开局/快照恢复首步 ≤ 100 ms，2 人/4 人服务端缓存命中首步 ≤ 100 ms）。
+
+### 5.2 第二批低风险 P5 加速与显式版本化流场（`d5624dd`、`8b09c8b`）
+- `d5624dd`：`public/fortification.js` 新增开阔地陆军单层平铺 `walk()` 快路径（兼容 `PATH_REFRESH` 耗尽，实测命中率 **66.6%**，稳态 `units` 由 30.92 → 22.20 ms，`-28%`）；`public/frontier-v40.js` 新增每步阵营/学说元数据缓存并令 `heroes()`/`balloons()` 改走 `unitBuckets()`；`public/engine.js` `acquireAutoTarget()` 无目标未到期 O(1) 返回；`src/core/spatial.js` `separateCrowd()` 增加 AABB 预剔除与内格 O(1) 检测。
+- `8b09c8b`：`src/core/flow-field.js` 新增无热度依赖的 `getOrBuild()`；`public/engine.js` 支持显式版本化 `s.pathAlgo = 2`（仅依据序列化状态 `s.units` 中共享开放目标格单位数 `>= 8` 决定是否走规范流场，冷热与快照恢复 100% 逐位一致；旧录像与旧存档保持 `pathAlgo !== 2` 走原 A* 零改动）。
+
+### 5.3 同机前后实测汇总（本地 Node / 内存 SQLite 模拟，非真机/线上）
+| 指标 | P4 (`de69e56`) | P5 整改前 (`dde9da7`) | 整改后 (`f1255c2..8b09c8b`) |
+|---|---:|---:|---:|
+| 2 人开局 服务端 CPU/轮询（缓存首步） | 39.0 ms (0 ms) | 246.1 ms (188 ms) | **35.4 ms (0 ms)** |
+| 4 人开局 服务端 CPU/轮询（缓存首步） | 100.0 ms (15 ms) | 466.5 ms (407 ms) | **81.5 ms (0 ms)** |
+| 4 人 t~180s 服务端 CPU/轮询（缓存首步） | 177.4 ms (31 ms) | 511.8 ms (453 ms) | **160.4 ms (16 ms)** |
+| 4 人并发冲突 每轮同时到达 CPU | 1303.4 ms | 2516.8 ms | **934.8 ms** |
+| 4 人 `coast_l` 锁步开局 / 快照恢复第 1 步 | 未测 | 230.0 ms / — | **31.5 ms / 6.5 ms**（红线 ≤100 ms PASS） |
+| 1,005 单位 `scale-1000.cjs 600`（同热态 `pathAlgo=1` vs `2`） | 128.89 ms (max 867.7) | 18.69 ms (max 451.8，冷机满频) | `pathAlgo=1`: 36.11 ms / `pathAlgo=2`: **27.63 ms (-23.5%), over40Steady 157→45 (-71%), max 96.88 ms**（降频热态；`pathAlgo=1` 校验和 `8e81efe5` 逐位一致） |
+
+### 5.4 P5 收口架构取舍与交接检查单
+- **架构取舍**：见 `docs/architecture/decisions.md`（2026-11-29 条目）——经项目负责人确认，P5 收口于当前 80/20 甜点区，不强行将 21 层 Sim 子类全量重写为 ECS/SoA，后续精力转向联机实测稳定、P4 `?simWorker=1` 默认化与 P6 WebGL 渲染/内存治理。
+- **交接定位**：
+  - 工作树：`frontier-p4-release`
+  - 分支：`codex/p5-review-main-a9b8721`（基于 `main 6019b3b`，未合并 `main`，未部署）
+  - 核心提交：`af211d8` → `f1255c2` → `d5624dd` → `8b09c8b` → 本文档提交
+- **已通过验证**：`npm run build`、`check-p5-review.cjs`、`check-p5-spatial-flow.cjs`（含 `pathAlgo 1 & 2` 80 单位冷/热快照恢复与 `_navRoom`/锁步非阻塞断言）、`check-replay.cjs`（4 份 60 s 录像 + 重录逐位一致）、`check-lockstep-worker.cjs`（220 轮 + 快照恢复逐位一致）、`check-artifact.cjs`、`release-check --only net --quick`（4 项联机红线全 PASS）。
+- **待审阅与上线前必做项（供 Claude Code / Codex）**：
+  1. 代码审阅：`git diff 6019b3b..HEAD`（重点核对 `siege.js` `prewarmTerrain`/`terrainClassReady`、`fortification.js` `walk()` 平铺快路径、`engine.js` `pathAlgo=2` 与 `unitGrid` 管线同步、`release-check.cjs` 联机红线）。
+  2. 端口放行环境运行完整 `node check-all.cjs`（含需 loopback 端口的 `check-lockstep.cjs`）。
+  3. 在目标发版机上先切 `main (6019b3b)` 重建同机 `baseline.json`，再在当前提交跑完整 `npm run release-check`（须 0 FAIL）。
+  4. 上线测试验证：真机 Safari/iPhone/iPad `/consistency.html`、双设备实网锁步联机延迟与重连、线上 Cloudflare Worker / D1 实网表现。
