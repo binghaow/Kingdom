@@ -631,6 +631,27 @@ var KingdomCommands = (() => {
       }
       return e;
     }
+    /* Pure deterministic cache lookup/build for explicitly versioned pathAlgo=2: NEVER depends on cache history or
+       query counts. Caller decides via pure serialized state (e.g. >= 8 units sharing goalCell) whether to use the
+       canonical flow field; cold and warm instances always return the exact same direction field. */
+    getOrBuild(g, cols, rows, goalCell) {
+      const e = this._entry(g);
+      const existing = e.fields.get(goalCell);
+      if (existing) {
+        e.fields.delete(goalCell);
+        e.fields.set(goalCell, existing);
+        this.stats.hits++;
+        return existing;
+      }
+      const field = this.build(g, cols, rows, goalCell);
+      if (e.fields.size >= this.maxFields) {
+        const oldest = e.fields.keys().next().value;
+        e.fields.delete(oldest);
+      }
+      e.fields.set(goalCell, field);
+      this.stats.builds++;
+      return field;
+    }
     /* Records a query for (g, goalCell) at simulation time `time` (seconds). Builds a shared flow field only when
        >= threshold distinct queries hit the same goalCell within `window` seconds, avoiding Dijkstra overhead for
        small squads or solitary gatherers while amortizing large groups to O(pathLength). */

@@ -9,10 +9,11 @@
 const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('node:url'),ROOT=process.env.KINGDOM_ROOT||path.resolve(__dirname,'../..');
 const argv=process.argv.slice(2),opt=k=>{const i=argv.indexOf('--'+k);return i>=0?argv[i+1]:undefined},pos=argv.filter((a,i)=>!a.startsWith('--')&&!(i&&argv[i-1].startsWith('--')));
 const K=require(path.join(ROOT,'public/network-model.js'));
-const steps=+(pos[0]||600),out=pos[1],per=+(opt('per')||200),seed=+(opt('seed')||8080),mapId=opt('map')||'coast_l',NATIONS=['britain','france','china','japan','russia'];
+const steps=+(pos[0]||600),out=pos[1],per=+(opt('per')||200),seed=+(opt('seed')||8080),mapId=opt('map')||'coast_l',pathAlgo=+(opt('path-algo')||1),NATIONS=['britain','france','china','japan','russia'];
 const now=()=>Number(process.hrtime.bigint())/1e6,kinds=['infantry','archer','musketeer','cavalry','halberd','pikeman','longbow','villager'];
 (async()=>{const {checksum}=await import(pathToFileURL(path.resolve(__dirname,'../../src/core/hash.js')).href);
   const sim=new K.Sim('normal',null,{nations:NATIONS,groups:[1,2,3,4,5],mapId,seed,fog:true}),s=sim.s,T=NATIONS.length;
+  if(pathAlgo===2)s.pathAlgo=2;
   const towns=[...Array(T).keys()].map(t=>s.buildings.find(b=>b.team===t&&b.kind==='town'));
   for(let t=0;t<T;t++){if(!towns[t])continue;let have=s.units.filter(u=>u.team===t).length;for(let i=0;have<per&&i<per*3;i++){const a=i*.61,r=150+(i*37)%360;let u;try{u=sim.add(kinds[i%kinds.length],t,towns[t].x+Math.cos(a)*r,towns[t].y+Math.sin(a)*r)}catch(e){continue}sim.freeSpawn?.(u);have++}}
   const live=towns.filter(Boolean),mid={x:live.reduce((a,b)=>a+b.x,0)/live.length,y:live.reduce((a,b)=>a+b.y,0)/live.length};

@@ -724,6 +724,27 @@
             }
             return e;
           }
+          /* Pure deterministic cache lookup/build for explicitly versioned pathAlgo=2: NEVER depends on cache history or
+             query counts. Caller decides via pure serialized state (e.g. >= 8 units sharing goalCell) whether to use the
+             canonical flow field; cold and warm instances always return the exact same direction field. */
+          getOrBuild(g, cols, rows, goalCell) {
+            const e = this._entry(g);
+            const existing = e.fields.get(goalCell);
+            if (existing) {
+              e.fields.delete(goalCell);
+              e.fields.set(goalCell, existing);
+              this.stats.hits++;
+              return existing;
+            }
+            const field = this.build(g, cols, rows, goalCell);
+            if (e.fields.size >= this.maxFields) {
+              const oldest = e.fields.keys().next().value;
+              e.fields.delete(oldest);
+            }
+            e.fields.set(goalCell, field);
+            this.stats.builds++;
+            return field;
+          }
           /* Records a query for (g, goalCell) at simulation time `time` (seconds). Builds a shared flow field only when
              >= threshold distinct queries hit the same goalCell within `window` seconds, avoiding Dijkstra overhead for
              small squads or solitary gatherers while amortizing large groups to O(pathLength). */
@@ -1416,19 +1437,60 @@
               this._unitGridDirty = true;
             }
           }
-          /* P5 cache-pure path memo: static grids are immutable (replaced on any building/terrain change), so findPathAStar is a pure
-             function of (grid, startCell, goalCell/exactBlockedGoal). Caching exact A* outputs per grid identity guarantees bit-identical
-             waypoints regardless of warm/cold cache history or snapshot restore — no algorithm switching based on cache warmth. */
+          /* P5 cache-pure path memo + explicitly versioned deterministic flow-field (s.pathAlgo === 2):
+             - Legacy (pathAlgo !== 2): pure per-grid A* result cache (100% bit-identical to all P1/P4 recordings).
+             - Versioned (pathAlgo === 2): when >= 8 alive units in serialized s.units share the same open goal cell, ALL of them
+               use canonical integer-weight FlowFieldCache.getOrBuild() — pure function of serialized state, zero dependence on
+               cache warmth or query history (cold/warm & snapshot-restored peers produce bit-identical paths). */
+          _goalCellCount(goalCell, cols, rows) {
+            const s = this.s, tk = this._ticks | 0;
+            let c = this._goalCounts;
+            if (!c || c.tk !== tk || c.cols !== cols || c.rows !== rows || c.u !== s.units || c.n !== s.units.length) {
+              const map = /* @__PURE__ */ new Map(), us = s.units, cell = MAP.cell;
+              for (let i = 0; i < us.length; i++) {
+                const u = us[i];
+                if (u.hp <= 0 || u.embarkedOn) continue;
+                const o = u.order;
+                if (!o) continue;
+                let gx, gy;
+                if (o.x !== void 0 && o.y !== void 0) {
+                  gx = clamp(Math.floor(o.x / cell), 0, cols - 1);
+                  gy = clamp(Math.floor(o.y / cell), 0, rows - 1);
+                } else if (o.id) {
+                  const t = this.byId(o.id);
+                  if (!t) continue;
+                  gx = clamp(Math.floor(t.x / cell), 0, cols - 1);
+                  gy = clamp(Math.floor(t.y / cell), 0, rows - 1);
+                } else continue;
+                const k = gy * cols + gx;
+                map.set(k, (map.get(k) || 0) + 1);
+              }
+              c = this._goalCounts = { tk, cols, rows, u: us, n: us.length, map };
+            }
+            return c.map.get(goalCell) || 0;
+          }
           findPath(u, tx, ty) {
             const g = this.getGrid(u), cell = MAP.cell, cols = MAP.width / cell, rows = MAP.height / cell, sx = clamp(Math.floor(u.x / cell), 0, cols - 1), sy = clamp(Math.floor(u.y / cell), 0, rows - 1), ex = clamp(Math.floor(tx / cell), 0, cols - 1), ey = clamp(Math.floor(ty / cell), 0, rows - 1);
             if (!this.s) return Sim.prototype.findPathAStar.call(this, u, tx, ty);
+            const start = sy * cols + sx, end = ey * cols + ex, total = cols * rows;
+            if (this.s.pathAlgo === 2 && !this._navRoom && !g[end] && start !== end && !g[start] && this._goalCellCount(end, cols, rows) >= 8) {
+              const regions = pathRegions(g, cols, rows);
+              if (regions[start] !== regions[end]) {
+                if (getPerfSink()) this._perfPathExpanded = 0;
+                return [];
+              }
+              const ff = this._flowFields || (this._flowFields = new Commands.FlowFieldCache({ maxFields: 24 }));
+              const field = ff.getOrBuild(g, cols, rows, end);
+              if (getPerfSink()) this._perfPathExpanded = 0;
+              return ff.trace(field, cols, start, cell);
+            }
             const byGrid = this._pathMemoByGrid || (this._pathMemoByGrid = /* @__PURE__ */ new WeakMap());
             let memo = byGrid.get(g);
             if (!memo || memo.cols !== cols || memo.rows !== rows) {
               memo = { cols, rows, map: /* @__PURE__ */ new Map() };
               byGrid.set(g, memo);
             }
-            const start = sy * cols + sx, end = ey * cols + ex, total = cols * rows, key = g[end] ? start + ":" + tx + "," + ty : start * total + end, hit = memo.map.get(key);
+            const key = g[end] ? start + ":" + tx + "," + ty : start * total + end, hit = memo.map.get(key);
             if (hit) {
               if (getPerfSink()) this._perfPathExpanded = 0;
               return hit.map((p) => ({ x: p.x, y: p.y }));
@@ -1895,13 +1957,14 @@
             }
           }
           sysUnits(dt, c) {
-            const s = this.s;
-            for (const u of s.units) {
+            const s = this.s, us = s.units;
+            for (let ui = 0; ui < us.length; ui++) {
+              const u = us[ui];
               if (u.hp <= 0 || u.embarkedOn) continue;
               const d = D[u.kind];
-              u.cool = Math.max(0, u.cool - dt);
-              u.flash = Math.max(0, u.flash - dt);
-              u.attackPulse = Math.max(0, u.attackPulse - dt);
+              if (u.cool > 0) u.cool = u.cool > dt ? u.cool - dt : 0;
+              if (u.flash > 0) u.flash = u.flash > dt ? u.flash - dt : 0;
+              if (u.attackPulse > 0) u.attackPulse = u.attackPulse > dt ? u.attackPulse - dt : 0;
               u.combatTarget = null;
               u.working = false;
               let o = u.order, target = o?.id ? this.byId(o.id) : null;

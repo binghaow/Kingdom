@@ -261,7 +261,49 @@ async function main() {
     assert.equal(srv.terrainClass(false), null, 'terrainClass() must return null for _navRoom server sims');
   }
 
-  console.log(`PASS P5 spatial & flow field: ${totalPoints} random terrain points across ${mapIds.length} maps 100% exact (${hitPct}% O(1) interior hits), building grid 100% exact, ${compared} flow-field paths match A* optimal cost with 0 corner cuts, cold/warm findPath & 80-unit snapshot restore bit-identical, unload/board/teleport/replace spatial index exact, server/lockstep terrainClass non-blocking`);
+  // 8. Explicitly versioned deterministic flow-field (s.pathAlgo = 2):
+  //    80-unit group sharing one goal cell must use FlowFieldCache.getOrBuild() AND remain 100% bit-identical
+  //    between a warm peer and a freshly snapshot-restored cold peer across 60 steps (every 20 steps checksummed).
+  {
+    const { checksum } = await import(pathToFileURL(path.resolve('src/core/hash.js')).href);
+    const hot = new K.NetworkSim({ capacity: 2, mode: 'ffa', mapId: 'coast_l', fog: false, minerals: 'standard', seed: 4242 });
+    hot.s.pathAlgo = 2;
+    const town = hot.s.buildings.find((b) => b.team === 0 && b.kind === 'town');
+    const army = [];
+    for (let i = 0; i < 80; i++) {
+      const a = i * 0.31, r = 140 + (i % 6) * 28;
+      const u = hot.add('infantry', 0, town.x + Math.cos(a) * r, town.y + Math.sin(a) * r);
+      hot.freeSpawn?.(u);
+      army.push(u);
+    }
+    const enemyTown = hot.s.buildings.find((b) => b.team === 1 && b.kind === 'town');
+    const g = hot.getGrid(army[0]), cols = hot.world.width / 48;
+    let goal = { x: enemyTown.x - 160, y: enemyTown.y };
+    for (let dy = -6; dy <= 6; dy++) {
+      for (let dx = -6; dx <= 6; dx++) {
+        const gx = Math.floor(enemyTown.x / 48) + dx, gy = Math.floor(enemyTown.y / 48) + dy;
+        if (gx > 1 && gy > 1 && gx < cols - 1 && gy < hot.world.height / 48 - 1 && !g[gy * cols + gx]) {
+          goal = { x: gx * 48 + 24, y: gy * 48 + 24 };
+          break;
+        }
+      }
+      if (!g[Math.floor(goal.y / 48) * cols + Math.floor(goal.x / 48)]) break;
+    }
+    hot.order(army, { type: 'move', x: goal.x, y: goal.y });
+    for (let i = 0; i < 10; i++) hot.tick(0.05);
+    assert(hot._flowFields && hot._flowFields.stats.builds >= 1, 'pathAlgo=2 did not build shared flow field for 80-unit group');
+    const cold = K.networkHydrate(K.networkPersistent(hot));
+    assert.equal(cold.s.pathAlgo, 2, 'pathAlgo=2 not preserved in networkPersistent snapshot');
+    for (let step = 1; step <= 60; step++) {
+      hot.tick(0.05);
+      cold.tick(0.05);
+      if (step % 20 === 0) {
+        assert.equal(checksum(hot).hash, checksum(cold).hash, `pathAlgo=2 warm vs snapshot-restored checksum diverged at step ${step}`);
+      }
+    }
+  }
+
+  console.log(`PASS P5 spatial & flow field: ${totalPoints} random terrain points across ${mapIds.length} maps 100% exact (${hitPct}% O(1) interior hits), building grid 100% exact, ${compared} flow-field paths match A* optimal cost with 0 corner cuts, cold/warm findPath & 80-unit snapshot restore bit-identical (pathAlgo 1 & 2), unload/board/teleport/replace spatial index exact, server/lockstep terrainClass non-blocking`);
 }
 
 main().catch((e) => { console.error('FAIL', e.stack || e); process.exit(1); });
