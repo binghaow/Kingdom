@@ -22,6 +22,10 @@ async function run({quick=false}={}){const reps=quick?2:3,steps=quick?400:600,ru
   try{if(browser&&!browser.skipped){const {run:render}=require(path.join(ROOT,'scripts/perf/late-render.cjs')),rows=[];for(let i=0;i<(quick?1:2);i++)rows.push(await render({secs:quick?8:10,worker:false}));
       main={...pack(rows),path:'main'}}}
   catch(e){main={skipped:String(e.message||e).slice(0,300)}}
-  return {sim,browser,main}}
+  /* P6 (INFO): the default page with ?renderer=webgl on SwiftShader (software WebGL): draw calls instead of drawImage */
+  let webgl;try{if(browser&&!browser.skipped){const {run:render}=require(path.join(ROOT,'scripts/perf/late-render.cjs')),rows=[];for(let i=0;i<(quick?1:2);i++)rows.push(await render({secs:quick?8:10,worker:true,renderer:'webgl'}));
+      webgl={...pack(rows),path:'worker',renderer:'webgl',gl:rows.at(-1).gl,fallback:rows.map(r=>r.fallback).find(Boolean)||null}}}
+  catch(e){webgl={skipped:String(e.message||e).slice(0,300)}}
+  return {sim,browser,main,webgl}}
 module.exports={run};
 if(require.main===module){const a=args();run({quick:!!a.quick}).then(r=>{if(a.json)fs.writeFileSync(a.json,JSON.stringify(r,null,1));console.log(JSON.stringify(r,null,1))}).catch(e=>{console.error(e);process.exit(1)})}
