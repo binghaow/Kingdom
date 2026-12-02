@@ -54,6 +54,8 @@ P4 第三段（2026-11-27，`gemini/p4-lockstep-worker`，见 `docs/p4/progress.
 
 P5 第一阶段（2026-11-29，`codex/p5-review-main-a9b8721`，见 `docs/p5/progress.md` 与 `docs/p5/review-fix-report.json`）：TypedArray SoA 空间网格统一服务（`src/core/spatial.js`：`UnitSpatialGrid` / `RosterSpatialGrid` / `BuildingSpatialGrid`，打包进 `public/kingdom-commands.js`，零新增 `<script>`，并在 `UnitSpatialGrid.ensure()` / `BuildingSpatialGrid.ensure()` 实时校验卸载/装载/传送/原地替换）、纯结果 per-grid 寻路缓存（移除按缓存热度切换 FlowField 导致的冷热路点分歧，A* 改用 TypedArray 二叉堆）、48 px 确定性地形分类与凸内格步进快速通道、每步 AI 计算预算、扁平 `stat()` 快路径与零无效数组替换。本机 Windows（13th Gen Intel Core i7-13620H、win32 x64、Node v24.19.0）直接实测：`scale-1000.cjs 600`（1,005 起始单位、5 国 8 组、coast_l）单次 **mean 18.69 ms / p50 17.49 ms / p95 24.55 ms**（`release-check` 600 步 × 3 中位数 **mean 19.28 ms / p95 25.58 ms**，3 次校验和 `8e81efe5` 一致；**尚未达到 ≤ 8 ms / p95 ≤ 16 ms 预算**，主要热点为 `units/walk` 10.44 ms 与 `collision` 2.18 ms，留待 P5 第二阶段继续）；400 单位档（397 单位，600 步 × 3）**mean 8.67 ms / p95 12.77 ms**。`check-p5-review`、`npm run build`、`check-all`（全部 74 项含浏览器冒烟与 `/consistency.html` Chromium）、`play-smoke`、`check-artifact` 与完整 `release-check`（0 FAIL，2 条跨平台基线/规模记录 WARN）均已实跑通过；**真机（Safari/iPad/iPhone/Android）未测**。
 
+P6-A（2026-12-02，`feature/p6-render` `40544c2`，见 `docs/p6/progress.md` A 节）：**单机和新联机（锁步）默认在 Web Worker 里模拟**；`?simWorker=0` 或聊天“多线程”可关。联机 Worker 运行中出错或开局校验值不同，同一对象改由主线程按“刷新追帧”接手（以前是联机错误结束）。关页面/切后台时同步写入 Worker 最近一次（≤ 2 秒前）的存档，最坏丢约 2 秒（以前 8 秒）。完整 release-check 123 PASS / 1 WARN / 0 FAIL，后期节门槛改取默认 Worker 页面（headless 2 核：帧间隔 p50/p95 66.8/100.1 ms，HUD update 6.5 → 0.3 ms）；联机冒烟（2 人 + 电脑，默认 Worker）105 个校验值一致。**真机未测**。
+
 ## 3. 目标架构
 
 ```

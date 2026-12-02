@@ -1,0 +1,125 @@
+{
+ "seconds": 65,
+ "delayMs": 0,
+ "ai": true,
+ "simWorker": "default",
+ "workerActive": {
+  "A": true,
+  "B": true
+ },
+ "perfOk": true,
+ "saveCheck": {
+  "valid": true,
+  "turns": 714,
+  "hash": "3cddd508",
+  "commands": 46
+ },
+ "room": "962",
+ "join": {
+  "mode": "list",
+  "code": "962",
+  "roomId": "CJKNBQSR",
+  "defaults": {
+   "legacyBox": true,
+   "legacyChecked": false,
+   "betaBox": false
+  },
+  "lockstepRoom": true,
+  "listMs": 293
+ },
+ "transport": {
+  "A": {
+   "mode": "ws",
+   "fallbackReason": null
+  },
+  "B": {
+   "mode": "ws",
+   "fallbackReason": null
+  }
+ },
+ "statuses": {
+  "rooms 200": 16,
+  "rooms 201": 1
+ },
+ "nonOk": [],
+ "pageErrors": [],
+ "consistency": {
+  "comparedChecksums": 105,
+  "mismatch": null,
+  "desyncA": null,
+  "desyncB": null,
+  "lastStep": 2106,
+  "lastHash": [
+   2100,
+   "72e78add"
+  ]
+ },
+ "clickToExecute": {
+  "n": 34,
+  "of": 34,
+  "p50": 280,
+  "p90": 379,
+  "max": 437
+ },
+ "issueToExecute": {
+  "n": 46,
+  "p50": 244,
+  "p90": 356,
+  "max": 382
+ },
+ "tabs": [
+  {
+   "tab": "A",
+   "worker": true,
+   "turn": 1053,
+   "gameTime": 105.2,
+   "units": 55,
+   "rtt": 5,
+   "delay": 2,
+   "lagTurns": 1.48,
+   "stalls": 3,
+   "stallMs": 586,
+   "catchup": 73,
+   "requests": 2204,
+   "failures": 0,
+   "upBps": 201,
+   "downBps": 686,
+   "rejected": 0,
+   "commands": 23,
+   "viewMsAvg": 3.83,
+   "viewMsMax": 25.4
+  },
+  {
+   "tab": "B",
+   "worker": true,
+   "turn": 1054,
+   "gameTime": 105.4,
+   "units": 55,
+   "rtt": 4,
+   "delay": 2,
+   "lagTurns": 1.48,
+   "stalls": 5,
+   "stallMs": 491,
+   "catchup": 48,
+   "requests": 2199,
+   "failures": 0,
+   "upBps": 209,
+   "downBps": 684,
+   "rejected": 0,
+   "commands": 23,
+   "viewMsAvg": 3.78,
+   "viewMsMax": 30.2
+  }
+ ],
+ "frameIntervalMs": {
+  "A": {
+   "p50": 50,
+   "p90": 50
+  },
+  "B": {
+   "p50": 50,
+   "p90": 67
+  }
+ },
+ "pass": true
+}
