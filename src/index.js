@@ -7,6 +7,7 @@
      window.KingdomCore  (new -> old: everything exported below)
    New code never reaches into other globals, and old scripts never import from src/. */
 
+import { createRender } from './render/index.js';
 import { checksum, fnvString } from './core/hash.js';
 import * as replay from './replay/replay.js';
 import { startBrowserLockstep, startReplayViewer } from './net/browser.js';
@@ -108,6 +109,8 @@ export function simWorkerPreference(q, stored, replayDebug = false) {
 }
 const simWorkerWanted = (() => { let stored = null; try { stored = root.localStorage?.getItem('kingdom-sim-worker') ?? null; } catch { /* private mode: default */ } return simWorkerPreference(query.get('simWorker'), stored, query.has('replay')); })();
 core.simWorkerWanted = simWorkerWanted;
+/* P6: renderer selection, render pass registry and the WebGL sprite renderer (?renderer=webgl; default Canvas 2D). */
+core.render = createRender(root, query);
 
 core.lockstep = {
   current: null,
