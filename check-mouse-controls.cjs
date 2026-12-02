@@ -49,7 +49,7 @@ const PAGE_SETUP=()=>{
 async function mousePage(browser,port){
   const ctx=await browser.newContext({viewport:{width:1280,height:720}}),p=await ctx.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
   await ctx.addInitScript(HOOK);const until=(fn,arg,ms=30000)=>p.waitForFunction(fn,arg,{timeout:ms,polling:100});
-  await p.goto(`http://127.0.0.1:${port}/`);await until(()=>window.KingdomArt&&KingdomArt.loaded&&!document.getElementById('start').disabled,null,120000);
+  /* fixtures below edit the page's state directly (sim.add, unit positions): main-thread simulation (P6-A made the worker the default) */await p.goto(`http://127.0.0.1:${port}/?simWorker=0`);await until(()=>window.KingdomArt&&KingdomArt.loaded&&!document.getElementById('start').disabled,null,120000);
   await p.evaluate(()=>{try{localStorage.clear()}catch{}});await p.click('#start');await until(()=>window.__api&&frontier.state.time>0.3);
   const mouseOK=await p.evaluate(()=>matchMedia('(hover:hover) and (pointer:fine)').matches);assert(mouseOK,'desktop context should report a fine hovering pointer');
   const setup=await p.evaluate(PAGE_SETUP);assert.equal(setup.barracks,5);await p.waitForTimeout(300);
@@ -139,7 +139,7 @@ async function mousePage(browser,port){
 async function touchPage(browser,port){
   const ctx=await browser.newContext({viewport:{width:393,height:852},deviceScaleFactor:2,hasTouch:true,isMobile:true}),p=await ctx.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
   await ctx.addInitScript(HOOK);const until=(fn,arg,ms=30000)=>p.waitForFunction(fn,arg,{timeout:ms,polling:100});
-  await p.goto(`http://127.0.0.1:${port}/`);await until(()=>window.KingdomArt&&KingdomArt.loaded&&!document.getElementById('start').disabled,null,120000);
+  /* fixtures below edit the page's state directly (sim.add, unit positions): main-thread simulation (P6-A made the worker the default) */await p.goto(`http://127.0.0.1:${port}/?simWorker=0`);await until(()=>window.KingdomArt&&KingdomArt.loaded&&!document.getElementById('start').disabled,null,120000);
   await p.evaluate(()=>{try{localStorage.clear()}catch{}});await p.tap('#start');await until(()=>window.__api&&frontier.state.time>0.3);
   await p.evaluate(PAGE_SETUP);await p.waitForTimeout(300);
   /* collapse the command sheet a little so more of the battlefield is visible */
@@ -170,7 +170,7 @@ async function touchPage(browser,port){
 
   /* group bar: Assign + 3, then recall */
   /* taps spaced like a person (Chromium drops the click of a second tap inside its double-tap window) */const gap=()=>p.waitForTimeout(450);
-  await p.tap('#group-toggle');await gap();await p.tap('#group-assign');await gap();await p.tap('#control-groups [data-group="3"]');await gap();
+  await p.tap('#group-toggle');await gap();/* P6-A note: on this Linux Chromium the first tap after the CDP long press is swallowed (same on ec27a25); tap again only if the bar did not open */if(!(await p.evaluate(()=>document.getElementById('control-groups').classList.contains('open')))){await p.tap('#group-toggle');await gap()}await p.tap('#group-assign');await gap();await p.tap('#control-groups [data-group="3"]');await gap();
   await p.evaluate(()=>__api.selectIds([]));if(!(await p.evaluate(()=>document.getElementById('control-groups').classList.contains('open')))){await p.tap('#group-toggle');await gap()}
   await p.tap('#control-groups [data-group="3"]');await p.waitForTimeout(100);
   const sel2=await p.evaluate(()=>frontier.selected);assert.deepEqual([...sel2].sort(),[...sel].sort(),'touch group 3 recalls the buildings');

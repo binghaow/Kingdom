@@ -59,10 +59,29 @@ function driver(root, client, opts, transport, extra = null) {
   return { client, transport, stats, stop, get stopped() { return stopped; }, recording: () => client.recording() };
 }
 
+/* P6-A: the worker is the default. No Worker support, a worker that cannot start, a worker error during the match or a
+   different initial checksum (worker-lockstep.js) all continue the match on the main thread. A failure during the match
+   restarts the lockstep client on the main thread exactly like a page refresh does (catch-up from turn 0 or from the
+   relay's newest verified snapshot), so the other players see a short reconnect, not a desync. The returned object keeps
+   its identity (network-ui.js holds it) and forwards to whichever driver runs now; .fallback says why it switched. */
 export function startBrowserLockstep(root, opts) {
-  if (opts.worker && typeof root.Worker === 'function') {
-    try { return startWorkerLockstep(root, opts); } catch (e) { try { root.console?.warn?.('lockstep worker fallback to main thread:', e?.message || e); } catch { /* ignore */ } }
-  }
+  const warn = (e) => { try { root.console?.warn?.('lockstep worker fallback to main thread:', e?.message || e); } catch { /* ignore */ } };
+  if (!opts.worker || typeof root.Worker !== 'function') return startMainLockstep(root, opts);
+  let inner = null, fallback = null;
+  const onWorkerFailure = (e) => {
+    fallback = String(e?.message || e); warn(e);
+    try { inner = startMainLockstep(root, { ...opts, worker: false }); opts.onFallback?.(fallback); }
+    catch (err) { opts.onError?.(err, true); }
+  };
+  try { inner = startWorkerLockstep(root, { ...opts, onWorkerFailure }); }
+  catch (e) { warn(e); fallback = String(e?.message || e); return Object.assign(startMainLockstep(root, opts), { fallback }); }
+  return new Proxy({}, {
+    get(_, k) { if (k === 'fallback') return fallback; return inner ? inner[k] : undefined; },
+    has(_, k) { return k === 'fallback' || (!!inner && k in inner); },
+  });
+}
+
+function startMainLockstep(root, opts) {
   const K = root.KingdomSim, commands = root.KingdomNetCommands, ls = opts.room.lockstep;
   if (!K || !K.NetworkSim || !commands || !ls) throw new Error('lockstep: simulation or command rules not loaded');
   const now = () => root.performance.timeOrigin + root.performance.now();

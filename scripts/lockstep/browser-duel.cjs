@@ -15,7 +15,7 @@
    usage: node scripts/lockstep/browser-duel.cjs [--seconds 65] [--port 8765] [--delay 100] [--join list|code|id] [--legacy] [--private] [--json out.json] */
 const fs = require('node:fs'), argv = process.argv.slice(2), get = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
 const JOIN = get('join', 'list'), LEGACY = argv.includes('--legacy'), PRIVATE = argv.includes('--private'), AI = argv.includes('--ai'), PERF = argv.includes('--perf'), SAVE = argv.includes('--save');
-const WORKER_MODE = get('sim-worker', 'off'); // off | all | a (A in worker, B on main thread)
+const WORKER_MODE = get('sim-worker', 'default'); // default (no URL switch: worker since P6-A) | off (?simWorker=0) | all (?simWorker=1) | a (A in worker, B on main thread)
 const VIEW = (get('viewport', '1280x720')).split('x').map(Number), SECONDS = +get('seconds', 65), PORT = +get('port', 8765), DELAY = +get('delay', 0), jsonOut = get('json', null);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -27,10 +27,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     page.on('pageerror', (e) => errors.push(name + ': ' + e.message));
     page.on('response', (r) => { const u = new URL(r.url()); if (!u.pathname.startsWith('/api/')) return; const k = u.pathname.split('/')[2] + ' ' + r.status(); statuses[k] = (statuses[k] || 0) + 1; if (r.status() >= 300) bad.push(`${name} ${r.status()} ${u.pathname}`); });
     if (DELAY > 0) await ctx.route('**/api/lockstep/**', async (route) => { await sleep(DELAY / 2); const resp = await route.fetch().catch(() => null); if (!resp) return route.abort().catch(() => {}); await sleep(DELAY / 2); await route.fulfill({ response: resp }).catch(() => {}); });
-    const useWorker = WORKER_MODE === 'all' || (WORKER_MODE === 'a' && name === 'A');
+    const useWorker = WORKER_MODE === 'all' || WORKER_MODE === 'default' || (WORKER_MODE === 'a' && name === 'A');
     const qs = [];
-    if (useWorker) qs.push('simWorker=1');
-    else if (WORKER_MODE === 'a' && name === 'B') qs.push('simWorker=0');
+    if (WORKER_MODE === 'all' || (WORKER_MODE === 'a' && name === 'A')) qs.push('simWorker=1');
+    else if (WORKER_MODE === 'off' || (WORKER_MODE === 'a' && name === 'B')) qs.push('simWorker=0');
     if (PERF) qs.push('perf=1');
     await page.goto(`http://127.0.0.1:${PORT}/` + (qs.length ? '?' + qs.join('&') : ''));
     await page.waitForFunction(() => window.KingdomArt && KingdomArt.loaded && window.KingdomCore && window.KingdomNetCommands, null, { timeout: 120000 });

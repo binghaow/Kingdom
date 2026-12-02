@@ -1,10 +1,11 @@
-/* P4 step 4c-2: lockstep multiplayer simulation inside the Web Worker (opt-in: ?simWorker=1 or "多线程").
+/* P4 step 4c-2: lockstep multiplayer simulation inside the Web Worker (default since P6-A; ?simWorker=0 or the "多线程" chat switch turns it off).
    Network transport (AutoTransport: WebSocket / HTTP), snapshot HTTP transfer (attachSnapshots) and the render-only
    replica (KingdomNetworkClient) stay on the main thread unchanged. The worker owns LockstepClient + NetworkSim +
    network-commands, runs turns/catch-up/checksums/snapshots off the main thread and sends back slim per-player views
    (structured clone gives the replica its own copy without main-thread JSON.parse(JSON.stringify)). */
 
-import { DEFAULT_PERIOD, CATCHUP, TAKEOVER_MS } from './lockstep.js';
+import { DEFAULT_PERIOD, CATCHUP, TAKEOVER_MS, buildSim } from './lockstep.js';
+import { checksum } from '../core/hash.js';
 import { AutoTransport } from './auto-transport.js';
 import { attachSnapshots } from './snapshots.js';
 
@@ -171,10 +172,27 @@ export function startWorkerLockstep(root, opts) {
       lastSnap: proxy.lastSnap && proxy.lastSnap.turn <= m.turn ? { ...proxy.lastSnap } : null,
     };
   }
+  /* P6-A: a worker failure (error, crash, different initial checksum) hands the match to the main thread when the caller
+     supports it (browser.js onWorkerFailure); a desync is never a worker failure. */
   function fail(error) {
     if (stopped) return;
     stop();
-    opts.onError?.(error, true);
+    if (opts.onWorkerFailure && !proxy.desync) opts.onWorkerFailure(error);
+    else opts.onError?.(error, true);
+  }
+  /* Fresh match (turn 0, no restore snapshot): the main thread builds the same starting state once and compares checksums
+     (what single-player does in src/sim/client.js). Restored matches are verified by the snapshot checksum instead. */
+  let expectedInit = null, workerInit = null;
+  function compareInit() {
+    if (stopped || expectedInit === null || workerInit === null) return;
+    if (expectedInit !== workerInit) fail(new Error(`lockstep worker initial checksum differs (page ${expectedInit}, worker ${workerInit})`));
+  }
+  if (!resumeAt && opts.verifyInit !== false && root.KingdomSim?.NetworkSim) {
+    root.setTimeout(() => {
+      if (stopped) return;
+      try { expectedInit = checksum(buildSim(root.KingdomSim, ls.setup)).hash; } catch (e) { expectedInit = 'error: ' + (e?.message || e); }
+      compareInit();
+    }, 0);
   }
   function updateStall(executedTurns) {
     if (!proxy.resumeAt) {
@@ -195,6 +213,7 @@ export function startWorkerLockstep(root, opts) {
     if (!msg || stopped) return;
     if (msg.t === 'lsReady') {
       ready = true;
+      if (!resumeAt && msg.nextTurn === 0) { workerInit = msg.hash; compareInit(); if (stopped) return; }
       proxy.saveHash = { turn: msg.nextTurn, hash: msg.hash };
       proxy.saveCheckpoint = checkpoint({ turn: msg.nextTurn, step: msg.step, hash: msg.hash });
       pump();

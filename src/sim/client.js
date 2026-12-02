@@ -1,4 +1,4 @@
-/* P4 step 4c-1: single-player simulation in a Web Worker (opt-in: ?simWorker=1). Page side.
+/* P4 step 4c-1: single-player simulation in a Web Worker (default since P6-A; off with ?simWorker=0 or the "多线程" chat switch). Page side.
 
    adopt(sim, setup) turns the game's own main-thread Sim instance into a PROXY:
    - the worker builds the same game from the same setup (new K.Sim(difficulty, saved, options) is deterministic) and
@@ -45,6 +45,17 @@ export function createSimWorker(root, { url = 'sim-worker.js', debug = false, ge
     post({ t: 'step', n, cmds });
   }
   function schedule() { if (!scheduled) { scheduled = true; Promise.resolve().then(flush); } }
+  let latestSave = null, saveInFlight = null;
+  function requestSave() {
+    if (saveInFlight) return saveInFlight;
+    const extra = {}; for (const k of UI_KEYS) if (sim.s[k] !== undefined) extra[k] = sim.s[k];
+    const target = sim;
+    saveInFlight = ask('save', { extra }).then((m) => {
+      if (target === sim && typeof m.text === 'string') latestSave = { text: m.text, step: m.step | 0, at: perf.now() };
+      return m;
+    }).finally(() => { saveInFlight = null; });
+    return saveInFlight;
+  }
   function ask(type, extra = {}) {
     if (!worker || !ready) return Promise.reject(Error('simulation worker not ready'));
     const q = ++seq;
@@ -188,7 +199,7 @@ export function createSimWorker(root, { url = 'sim-worker.js', debug = false, ge
       try {
         worker = new root.Worker(url);
       } catch (e) { failed = 'worker unavailable: ' + (e && e.message || e); onFallback?.(failed, target); return target; }
-      sim = target; ready = false; busy = false; owed = 0; queue = []; pendingFrames = []; localFx = []; prev = new Map(); failed = null; mirror = createFrameMirror();
+      sim = target; ready = false; busy = false; owed = 0; queue = []; pendingFrames = []; localFx = []; prev = new Map(); failed = null; mirror = createFrameMirror(); latestSave = null; saveInFlight = null;
       appliedAt = perf.now(); span = STEP * 1000; frameStep = 0; navRev = -1; predicted.clear(); stats.hashes = [];
       worker.onmessage = onMessage;
       worker.onerror = (ev) => { ev?.preventDefault?.(); fallback('worker failed: ' + (ev?.message || 'script error')); };
@@ -242,13 +253,23 @@ export function createSimWorker(root, { url = 'sim-worker.js', debug = false, ge
       const ms = perf.now() - t0; stats.frames++; stats.applyMs += ms; if (ms > stats.maxApplyMs) stats.maxApplyMs = ms;
     },
     alpha(now) { return Math.min(1, Math.max(0, (now - appliedAt) / span)); },
-    /* Saves come from the worker (its serialize(), the same text a main-thread game writes). */
+    /* Saves come from the worker (its serialize(), the same text a main-thread game writes). Every answer is also kept as
+       the latest save text (P6-A), so a page that is being closed can write it synchronously (saveSync) instead of waiting
+       for an answer that may never arrive. refreshSave() keeps that copy fresh (expansion.js: every SAVE_CACHE_S). */
     save(write) {
       if (!sim || !ready) return false;
-      const extra = {}; for (const k of UI_KEYS) if (sim.s[k] !== undefined) extra[k] = sim.s[k];
-      ask('save', { extra }).then((m) => write(m.text)).catch(() => {});
+      requestSave().then((m) => write(m.text)).catch(() => {});
       return true;
     },
+    refreshSave() { if (sim && ready && !saveInFlight) requestSave().catch(() => {}); },
+    /* Write the newest save text the worker has sent, now (pagehide / visibilitychange). Returns its age or null. */
+    saveSync(write) {
+      if (!latestSave || !sim) return null;
+      try { write(latestSave.text); } catch { return null; }
+      stats.syncSaves = (stats.syncSaves || 0) + 1;
+      return { step: latestSave.step, behindSteps: Math.max(0, frameStep - latestSave.step), ageMs: perf.now() - latestSave.at };
+    },
+    get latestSave() { return latestSave ? { step: latestSave.step, at: latestSave.at, bytes: latestSave.text.length } : null; },
     replay() { return ask('replay').then((m) => m.data); },
     checksum() { return ask('checksum'); },
     /* Benchmarks only (?perf=1): run a script against the worker's simulation. */

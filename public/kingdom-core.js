@@ -1492,7 +1492,24 @@
     function fail(error) {
       if (stopped) return;
       stop();
-      opts.onError?.(error, true);
+      if (opts.onWorkerFailure && !proxy.desync) opts.onWorkerFailure(error);
+      else opts.onError?.(error, true);
+    }
+    let expectedInit = null, workerInit = null;
+    function compareInit() {
+      if (stopped || expectedInit === null || workerInit === null) return;
+      if (expectedInit !== workerInit) fail(new Error(`lockstep worker initial checksum differs (page ${expectedInit}, worker ${workerInit})`));
+    }
+    if (!resumeAt && opts.verifyInit !== false && root2.KingdomSim?.NetworkSim) {
+      root2.setTimeout(() => {
+        if (stopped) return;
+        try {
+          expectedInit = checksum(buildSim(root2.KingdomSim, ls.setup)).hash;
+        } catch (e) {
+          expectedInit = "error: " + (e?.message || e);
+        }
+        compareInit();
+      }, 0);
     }
     function updateStall(executedTurns) {
       if (!proxy.resumeAt) {
@@ -1518,6 +1535,11 @@
       if (!msg || stopped) return;
       if (msg.t === "lsReady") {
         ready = true;
+        if (!resumeAt && msg.nextTurn === 0) {
+          workerInit = msg.hash;
+          compareInit();
+          if (stopped) return;
+        }
         proxy.saveHash = { turn: msg.nextTurn, hash: msg.hash };
         proxy.saveCheckpoint = checkpoint({ turn: msg.nextTurn, step: msg.step, hash: msg.hash });
         pump();
@@ -1841,16 +1863,42 @@
     }, recording: () => client.recording() };
   }
   function startBrowserLockstep(root2, opts) {
-    if (opts.worker && typeof root2.Worker === "function") {
+    const warn = (e) => {
       try {
-        return startWorkerLockstep(root2, opts);
-      } catch (e) {
-        try {
-          root2.console?.warn?.("lockstep worker fallback to main thread:", e?.message || e);
-        } catch {
-        }
+        root2.console?.warn?.("lockstep worker fallback to main thread:", e?.message || e);
+      } catch {
       }
+    };
+    if (!opts.worker || typeof root2.Worker !== "function") return startMainLockstep(root2, opts);
+    let inner = null, fallback = null;
+    const onWorkerFailure = (e) => {
+      fallback = String(e?.message || e);
+      warn(e);
+      try {
+        inner = startMainLockstep(root2, { ...opts, worker: false });
+        opts.onFallback?.(fallback);
+      } catch (err) {
+        opts.onError?.(err, true);
+      }
+    };
+    try {
+      inner = startWorkerLockstep(root2, { ...opts, onWorkerFailure });
+    } catch (e) {
+      warn(e);
+      fallback = String(e?.message || e);
+      return Object.assign(startMainLockstep(root2, opts), { fallback });
     }
+    return new Proxy({}, {
+      get(_, k) {
+        if (k === "fallback") return fallback;
+        return inner ? inner[k] : void 0;
+      },
+      has(_, k) {
+        return k === "fallback" || !!inner && k in inner;
+      }
+    });
+  }
+  function startMainLockstep(root2, opts) {
     const K = root2.KingdomSim, commands = root2.KingdomNetCommands, ls = opts.room.lockstep;
     if (!K || !K.NetworkSim || !commands || !ls) throw new Error("lockstep: simulation or command rules not loaded");
     const now = () => root2.performance.timeOrigin + root2.performance.now();
@@ -2334,6 +2382,20 @@
         Promise.resolve().then(flush);
       }
     }
+    let latestSave = null, saveInFlight = null;
+    function requestSave() {
+      if (saveInFlight) return saveInFlight;
+      const extra = {};
+      for (const k of UI_KEYS) if (sim.s[k] !== void 0) extra[k] = sim.s[k];
+      const target = sim;
+      saveInFlight = ask("save", { extra }).then((m) => {
+        if (target === sim && typeof m.text === "string") latestSave = { text: m.text, step: m.step | 0, at: perf.now() };
+        return m;
+      }).finally(() => {
+        saveInFlight = null;
+      });
+      return saveInFlight;
+    }
     function ask(type, extra = {}) {
       if (!worker || !ready) return Promise.reject(Error("simulation worker not ready"));
       const q = ++seq;
@@ -2558,6 +2620,8 @@
         prev = /* @__PURE__ */ new Map();
         failed = null;
         mirror = createFrameMirror();
+        latestSave = null;
+        saveInFlight = null;
         appliedAt = perf.now();
         span = STEP3 * 1e3;
         frameStep = 0;
@@ -2640,14 +2704,32 @@
       alpha(now) {
         return Math.min(1, Math.max(0, (now - appliedAt) / span));
       },
-      /* Saves come from the worker (its serialize(), the same text a main-thread game writes). */
+      /* Saves come from the worker (its serialize(), the same text a main-thread game writes). Every answer is also kept as
+         the latest save text (P6-A), so a page that is being closed can write it synchronously (saveSync) instead of waiting
+         for an answer that may never arrive. refreshSave() keeps that copy fresh (expansion.js: every SAVE_CACHE_S). */
       save(write) {
         if (!sim || !ready) return false;
-        const extra = {};
-        for (const k of UI_KEYS) if (sim.s[k] !== void 0) extra[k] = sim.s[k];
-        ask("save", { extra }).then((m) => write(m.text)).catch(() => {
+        requestSave().then((m) => write(m.text)).catch(() => {
         });
         return true;
+      },
+      refreshSave() {
+        if (sim && ready && !saveInFlight) requestSave().catch(() => {
+        });
+      },
+      /* Write the newest save text the worker has sent, now (pagehide / visibilitychange). Returns its age or null. */
+      saveSync(write) {
+        if (!latestSave || !sim) return null;
+        try {
+          write(latestSave.text);
+        } catch {
+          return null;
+        }
+        stats.syncSaves = (stats.syncSaves || 0) + 1;
+        return { step: latestSave.step, behindSteps: Math.max(0, frameStep - latestSave.step), ageMs: perf.now() - latestSave.at };
+      },
+      get latestSave() {
+        return latestSave ? { step: latestSave.step, at: latestSave.at, bytes: latestSave.text.length } : null;
       },
       replay() {
         return ask("replay").then((m) => m.data);
@@ -2812,15 +2894,20 @@
     if (document.body) add();
     else document.addEventListener("DOMContentLoaded", add);
   }
-  var simWorkerWanted = (() => {
-    const q = query.get("simWorker");
+  function simWorkerPreference(q, stored, replayDebug = false) {
     if (q === "0" || q === "1") return q === "1";
+    if (replayDebug) return false;
+    return stored !== "0";
+  }
+  var simWorkerWanted = (() => {
+    let stored = null;
     try {
-      return root.localStorage?.getItem("kingdom-sim-worker") === "1";
+      stored = root.localStorage?.getItem("kingdom-sim-worker") ?? null;
     } catch {
-      return false;
     }
+    return simWorkerPreference(query.get("simWorker"), stored, query.has("replay"));
   })();
+  core.simWorkerWanted = simWorkerWanted;
   core.lockstep = {
     current: null,
     start(opts) {

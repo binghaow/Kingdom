@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-/* P4 4c-1: play a single-player game with ?simWorker=1 in headless Chromium (the real page, real Web Worker) through the same
+/* P4 4c-1 (default since P6-A): play a single-player game with the simulation worker in headless Chromium (the real page, real Web Worker) through the same
    Sim entry points the HUD buttons call: debug mode (single-player cheat: free resources, ~1 s build/train/research), build a
    barracks, train soldiers, age up, summon the little ant and the red panda easter eggs, attack, pause (save), reload and
    continue the saved game in the worker. Also replays a standard recording inside the browser worker and compares checksums
@@ -16,7 +16,7 @@ async function run({headed=false}={}){const {chromium}=require('playwright');
   await ctx.addInitScript(HOOK);const out={steps:[]},note=(k,v)=>{out.steps.push([k,v]);console.log('  '+k+': '+JSON.stringify(v))};
   const until=async(fn,arg,ms=30000)=>p.waitForFunction(fn,arg,{timeout:ms,polling:100});
   try{
-    await p.goto(`http://127.0.0.1:${port}/?simWorker=1`);await until(()=>window.KingdomArt&&KingdomArt.loaded&&!document.getElementById('start').disabled,null,120000);
+    /* P6-A: no URL switch, the worker is the default */await p.goto(`http://127.0.0.1:${port}/`);await until(()=>window.KingdomArt&&KingdomArt.loaded&&!document.getElementById('start').disabled,null,120000);
     await p.evaluate(()=>{try{localStorage.clear()}catch{}});
     await p.click('#start');await until(()=>{const W=KingdomCore.simWorker,sim=window.__api?.getSim();return W&&W.owns(sim)&&W.ready&&W.stats.frames>5});
     note('worker owns the game',await p.evaluate(()=>({frames:KingdomCore.simWorker.stats.frames,time:+window.frontier.state.time.toFixed(2)})));
@@ -38,6 +38,10 @@ async function run({headed=false}={}){const {chromium}=require('playwright');
       if(!e)return null;sim.order(army,{type:'attack',id:e.id});return {army:army.length,target:e.id,kind:e.kind,hp:e.hp,team:e.team,dist:Math.round(Math.hypot(e.x-c.x,e.y-c.y))}});
     note('attack ordered',a);assert(a,'no enemy to attack');
     await until(a=>{const e=frontier.state.units.find(u=>u.id===a.target);return e&&e.hp<a.hp||e&&e.hp<=0},a,60000);note('target damaged',await p.evaluate(a=>{const e=frontier.state.units.find(u=>u.id===a.target);return e?{hp:e.hp}:'gone'},a));
+    /* P6-A: page closing while running: pagehide writes the newest cached worker save synchronously (refreshed every 2 s) */
+    await p.waitForTimeout(3000);
+    const sync=await p.evaluate(()=>{localStorage.removeItem('frontier-kingdom-v7');window.dispatchEvent(new Event('pagehide'));const raw=localStorage.getItem('frontier-kingdom-v7');let v=null;try{v=JSON.parse(raw)}catch{}return {written:!!v,savedTime:v?+v.state.time.toFixed(2):null,live:+frontier.state.time.toFixed(2),latest:KingdomCore.simWorker.latestSave}});
+    note('pagehide sync save (cached worker text)',sync);assert(sync.written,'pagehide wrote no save synchronously');assert(sync.live-sync.savedTime<=3,'sync save older than 3 s of game time: '+JSON.stringify(sync));
     // pause -> save from the worker
     await p.click('#pause');await until(()=>{try{const v=JSON.parse(localStorage.getItem('frontier-kingdom-v7'));return v&&v.state&&v.state.units.some(u=>u.kind==='ant')}catch{return false}},null,10000);
     const saved=await p.evaluate(()=>{const v=JSON.parse(localStorage.getItem('frontier-kingdom-v7'));return {time:+v.state.time.toFixed(2),units:v.state.units.length,live:+frontier.state.time.toFixed(2)}});note('saved on pause',saved);
@@ -55,6 +59,9 @@ async function run({headed=false}={}){const {chromium}=require('playwright');
       let step=0,hashes=[];while(step<fx.steps){let n=3;for(let k=step+1;k<step+n;k++)if(by.has(k)){n=k-step;break}n=Math.min(n,fx.steps-step);w.postMessage({t:'step',n,cmds:(by.get(step)||[]).map((c,i)=>({q:i,m:c.m,a:c.a}))});const f=await next();hashes.push(...f.hashes);step+=n}
       w.terminate();const want=fx.checksums.map(c=>c.step+':'+c.hash),got=hashes.map(([s,h])=>s+':'+h);return {same:JSON.stringify(want)===JSON.stringify(got),n:got.length,last:got.at(-1)}},fx);
     note('browser worker replays coast_s-2p',cmp);assert(cmp.same,'browser worker checksums differ from the recording');
+    /* P6-A: ?simWorker=0 and the stored "多线程" off switch keep the main thread */
+    const off=[];for(const [url,stored] of [['/?simWorker=0',null],['/','0'],['/?simWorker=1','0']]){const q=await ctx.newPage();if(stored!==null)await q.addInitScript(v=>{try{localStorage.setItem('kingdom-sim-worker',v)}catch{}},stored);await q.goto(`http://127.0.0.1:${port}${url}`);await q.waitForFunction(()=>window.KingdomCore,null,{timeout:120000});off.push([url,stored,await q.evaluate(()=>!!KingdomCore.simWorker)]);await q.close()}
+    note('switches (url, stored, worker)',off);assert.deepEqual(off.map(r=>r[2]),[false,false,true],'simWorker switches');
     assert.equal(errors.length,0,'page errors: '+errors.join(' | '));
     out.errors=errors;out.warnings=log.filter(l=>/simWorker/.test(l));assert.equal(out.warnings.length,0,'warnings: '+out.warnings.join(' | '));out.ok=true;return out}
   finally{await browser.close();server.close()}}

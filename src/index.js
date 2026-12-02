@@ -97,8 +97,17 @@ function debugButton() {
 }
 
 /* P3 lockstep (beta, opt-in from the lobby): network-ui.js calls start() when a lockstep room begins. */
-/* P4 4c-1 / 4c-2: ?simWorker=1 (or stored "多线程" preference) runs single-player and lockstep simulations in public/sim-worker.js. Off by default. */
-const simWorkerWanted = (() => { const q = query.get('simWorker'); if (q === '0' || q === '1') return q === '1'; try { return root.localStorage?.getItem('kingdom-sim-worker') === '1'; } catch { return false; } })();
+/* P4 4c-1 / 4c-2, default since P6-A: single-player and lockstep simulations run in public/sim-worker.js.
+   Off only with ?simWorker=0 or the stored "多线程" preference set to off ('0'); unset = on. Without Worker support, a worker
+   error or a different initial checksum the game falls back to the main thread (src/sim/client.js, src/net/browser.js).
+   ?replay=1 (debug recording with checksums, exported from the page's own recorder) keeps the main thread unless ?simWorker=1. */
+export function simWorkerPreference(q, stored, replayDebug = false) {
+  if (q === '0' || q === '1') return q === '1';
+  if (replayDebug) return false;
+  return stored !== '0';
+}
+const simWorkerWanted = (() => { let stored = null; try { stored = root.localStorage?.getItem('kingdom-sim-worker') ?? null; } catch { /* private mode: default */ } return simWorkerPreference(query.get('simWorker'), stored, query.has('replay')); })();
+core.simWorkerWanted = simWorkerWanted;
 
 core.lockstep = {
   current: null,

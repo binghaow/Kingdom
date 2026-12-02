@@ -9,18 +9,19 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{ROO
 async function run({quick=false}={}){const reps=quick?2:3,steps=quick?400:600,runs=[];
   for(let i=0;i<reps;i++){const out=path.join(os.tmpdir(),`kingdom-late-${process.pid}-${i}.json`);node(path.join(ROOT,'scripts/perf/late-game.cjs'),[String(steps),out]);runs.push(JSON.parse(fs.readFileSync(out,'utf8')));fs.rmSync(out,{force:true})}
   const m=k=>r2(median(runs.map(r=>r[k]))),sim={units:runs[0].prints[0]?.units??runs[0].units,steps,reps,meanMs:m('meanMs'),p50:m('p50'),p95:m('p95'),max:m('max'),over40:m('over40'),over40Steady:m('over40Steady'),maxSteady:m('maxSteady'),over25:m('over25'),fingerprint:runs[0].prints.at(-1)?.hash};
-  let browser;try{const {run:render}=require(path.join(ROOT,'scripts/perf/late-render.cjs')),rows=[];for(let i=0;i<(quick?1:2);i++)rows.push(await render({secs:quick?8:10}));
-    if(rows[0].skipped)browser={skipped:rows[0].skipped};else{const b=k=>r1(median(rows.map(r=>r[k]))),h=(k,j)=>r1(median(rows.map(r=>r[k][j]).filter(Number.isFinite)));
-      browser={viewport:rows[0].viewport,units:rows[0].setup.units,unitsAlive:b('unitsAlive'),frames:rows.map(r=>r.frames),fps:b('fps'),mainJsPerFrame:b('mainJsPerFrame'),mainTaskPerFrame:b('mainTaskPerFrame'),frameP50:b('frameP50'),frameP95:b('frameP95'),simP50:b('simP50'),simP95:b('simP95'),renderP50:h('hudRender',0),renderP95:h('hudRender',1),updateP50:h('hudUpdate',0),updateP95:h('hudUpdate',1),drawImagePerFrame:b('drawImagePerFrame'),savePerFrame:b('savePerFrame'),getImageDataPerFrame:b('getImageDataPerFrame'),errors:rows.flatMap(r=>r.errors)}}}
+  /* P6-A: the simulation worker is the default, so the gated browser numbers (`browser`) come from the default page (worker);
+     the same scene with ?simWorker=0 is recorded next to it as `main` (INFO, plus sim.tick p95 which only exists there).
+     main-thread JS per frame = CDP ScriptDuration / frames. A fallback to the main thread or a page error is a FAIL. */
+  const pack=rows=>{const b=k=>r1(median(rows.map(r=>r[k]))),h=(k,j)=>r1(median(rows.map(r=>r[k][j]).filter(Number.isFinite)));
+    return {viewport:rows[0].viewport,units:rows[0].setup.units,unitsAlive:b('unitsAlive'),frames:rows.map(r=>r.frames),fps:b('fps'),mainJsPerFrame:b('mainJsPerFrame'),mainTaskPerFrame:b('mainTaskPerFrame'),frameP50:b('frameP50'),frameP95:b('frameP95'),simP50:b('simP50'),simP95:b('simP95'),renderP50:h('hudRender',0),renderP95:h('hudRender',1),updateP50:h('hudUpdate',0),updateP95:h('hudUpdate',1),drawImagePerFrame:b('drawImagePerFrame'),savePerFrame:b('savePerFrame'),getImageDataPerFrame:b('getImageDataPerFrame'),errors:rows.flatMap(r=>r.errors)}};
+  let browser,main;
+  try{const {run:render}=require(path.join(ROOT,'scripts/perf/late-render.cjs')),rows=[];for(let i=0;i<(quick?1:2);i++)rows.push(await render({secs:quick?8:10,worker:true}));
+    if(rows[0].skipped)browser={skipped:rows[0].skipped};else{const w=k=>r2(median(rows.map(r=>r.worker[k])));
+      browser={...pack(rows),path:'worker',stepsPerSec:w('stepsPerSec'),workerTickMs:w('tickMeanMs'),frameBuildMs:w('frameBuildMeanMs'),applyMs:w('applyMeanMs'),owedDropped:w('owedDropped'),fallback:rows.map(r=>r.fallback).find(Boolean)||null}}}
   catch(e){browser={skipped:String(e.message||e).slice(0,300)}}
-  /* P4 4c-1: the same scene with ?simWorker=1 (simulation in a Web Worker). Recorded (INFO) next to the main-thread run; main-thread
-     JS per frame = CDP ScriptDuration / frames. A fallback to the main thread or a page error is a FAIL. */
-  let worker;try{if(browser&&!browser.skipped){const {run:render}=require(path.join(ROOT,'scripts/perf/late-render.cjs')),rows=[];for(let i=0;i<(quick?1:2);i++)rows.push(await render({secs:quick?8:10,worker:true}));
-      const b=k=>r1(median(rows.map(r=>r[k]))),w=k=>r2(median(rows.map(r=>r.worker[k])));
-      worker={fps:b('fps'),frameP50:b('frameP50'),frameP95:b('frameP95'),mainJsPerFrame:b('mainJsPerFrame'),mainTaskPerFrame:b('mainTaskPerFrame'),renderP50:r1(median(rows.map(r=>r.hudRender[0]))),updateP50:r1(median(rows.map(r=>r.hudUpdate[0]))),
-        stepsPerSec:w('stepsPerSec'),workerTickMs:w('tickMeanMs'),frameBuildMs:w('frameBuildMeanMs'),applyMs:w('applyMeanMs'),owedDropped:w('owedDropped'),fallback:rows.map(r=>r.fallback).find(Boolean)||null,errors:rows.flatMap(r=>r.errors)};
-    }}
-  catch(e){worker={skipped:String(e.message||e).slice(0,300)}}
-  return {sim,browser,worker}}
+  try{if(browser&&!browser.skipped){const {run:render}=require(path.join(ROOT,'scripts/perf/late-render.cjs')),rows=[];for(let i=0;i<(quick?1:2);i++)rows.push(await render({secs:quick?8:10,worker:false}));
+      main={...pack(rows),path:'main'}}}
+  catch(e){main={skipped:String(e.message||e).slice(0,300)}}
+  return {sim,browser,main}}
 module.exports={run};
 if(require.main===module){const a=args();run({quick:!!a.quick}).then(r=>{if(a.json)fs.writeFileSync(a.json,JSON.stringify(r,null,1));console.log(JSON.stringify(r,null,1))}).catch(e=>{console.error(e);process.exit(1)})}

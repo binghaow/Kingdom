@@ -16,7 +16,7 @@ function serve(){const base=path.join(ROOT,'public');const server=http.createSer
 const VIEWPORTS={desktop:{w:1280,h:720,dpr:1,touch:false,zoom:1.1},phone:{w:393,h:852,dpr:3,touch:true,zoom:.9}};
 const KINDS=['infantry','archer','cavalry','musketeer','cannon','halberd','longbow','grenadier','villager'];
 async function measure(browser,port,name,{warm,secs,shots}){const v=VIEWPORTS[name];const ctx=await browser.newContext({viewport:{width:v.w,height:v.h},deviceScaleFactor:v.dpr,hasTouch:v.touch,isMobile:v.touch});const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
-  try{await p.goto(`http://127.0.0.1:${port}/?perf=1`);await p.waitForFunction(()=>window.KingdomArt&&KingdomArt.loaded,null,{timeout:90000});
+  try{/* the scene is built by editing the page's simulation directly: main thread (P6-A made the worker the default) */await p.goto(`http://127.0.0.1:${port}/?perf=1&simWorker=0`);await p.waitForFunction(()=>window.KingdomArt&&KingdomArt.loaded,null,{timeout:90000});
     await p.evaluate(()=>{const P=KingdomSim.Sim.prototype,t=P.tick;P.tick=function(...a){window.__releaseSim=this;return t.apply(this,a)}});
     // Pin the benchmark setting so the compared releases use the same fog workload.
     await p.locator('#world-fog').check();
