@@ -296,7 +296,6 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       const p = { tex, shelves: [], nextY: 0, used: frame, gen: 0, w: pageSize, h: pageSize, index: pages.length };
       pages.push(p);
-      slots.length = 0;
       return p;
     }
     function upload(target, x, y, src, w, h) {
@@ -304,7 +303,6 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, src);
       stats.uploads++;
       stats.uploadBytes += w * h * 4;
-      slots.length = 0;
     }
     function resetPage(p) {
       p.shelves = [];
@@ -356,7 +354,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       scratch.width = sw;
       scratch.height = sh;
       sg.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-      flushIfSlotted(at.page);
+      if (at === c) flushIfSlotted(at.page);
       upload(at.page, at.x, at.y, scratch, sw, sh);
       if (stats.uploadLog) {
         stats.uploadLog.push([sw, sh, img.width, img.height, img.constructor?.name || "?", ver, c ? 1 : 0]);
@@ -417,12 +415,12 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       return e;
     }
     function dropStandalone(k, e) {
+      if (nq && e.tiles.some((t) => slots.includes(t.page))) flush();
       for (const t of e.tiles) {
         gl.deleteTexture(t.tex);
         t.page.gen = -1;
       }
       standalone.delete(k);
-      slots.length = 0;
     }
     function slotOf(p) {
       let i = slots.indexOf(p);
@@ -715,7 +713,6 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         scratch.width = w;
         scratch.height = h;
         paint(sg);
-        flushIfSlotted(at.page);
         upload(at.page, at.x, at.y, scratch, w, h);
         c = { page: at.page, gen: at.page.gen, x: at.x, y: at.y, w, h, ver: 0 };
         at.page.used = frame;

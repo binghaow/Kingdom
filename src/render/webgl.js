@@ -172,13 +172,13 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     const p = { tex, shelves: [], nextY: 0, used: frame, gen: 0, w: pageSize, h: pageSize, index: pages.length };
-    pages.push(p); slots.length = 0; // binding changed under the slot table
+    pages.push(p); // flush() rebinds every slot, so the pending batch keeps its slot table
     return p;
   }
   function upload(target, x, y, src, w, h) {
     gl.bindTexture(gl.TEXTURE_2D, target.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, src);
-    stats.uploads++; stats.uploadBytes += w * h * 4; slots.length = 0;
+    stats.uploads++; stats.uploadBytes += w * h * 4; // flush() rebinds every slot, so the pending batch keeps its slot table
   }
   /* shelf packer with height classes: a cell goes on an open shelf of its height class (multiples of 16 px), so tall and
      short sprites do not share rows; a full page set evicts the least recently used page (not page 0's reserved texels) */
@@ -206,7 +206,8 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
     if (c && c.page.gen === c.gen && c.ver === ver) { c.page.used = frame; return c; }
     const at = c && c.page.gen === c.gen && c.w === sw && c.h === sh ? c : place(sw, sh);
     scratch.width = sw; scratch.height = sh; sg.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-    flushIfSlotted(at.page); upload(at.page, at.x, at.y, scratch, sw, sh);
+    if (at === c) flushIfSlotted(at.page); // only a re-upload into a cell this batch may already sample needs the batch drawn first
+    upload(at.page, at.x, at.y, scratch, sw, sh);
     if (stats.uploadLog) { stats.uploadLog.push([sw, sh, img.width, img.height, img.constructor?.name || '?', ver, c ? 1 : 0]); if (stats.uploadLog.length > 400) stats.uploadLog.shift(); }
     if (sw * sh > 65536) { scratch.width = scratch.height = 1; }
     c = { page: at.page, gen: at.page.gen, x: at.x, y: at.y, w: sw, h: sh, ver };
@@ -239,7 +240,7 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
     if (total > budget.standaloneBytes) for (const [k, v] of [...standalone].sort((a, b) => a[1].used - b[1].used)) { if (total <= budget.standaloneBytes || v === e) break; total -= v.bytes; dropStandalone(k, v); stats.standaloneEvictions++; }
     return e;
   }
-  function dropStandalone(k, e) { for (const t of e.tiles) { gl.deleteTexture(t.tex); t.page.gen = -1; } standalone.delete(k); slots.length = 0; }
+  function dropStandalone(k, e) { if (nq && e.tiles.some((t) => slots.includes(t.page))) flush(); for (const t of e.tiles) { gl.deleteTexture(t.tex); t.page.gen = -1; } standalone.delete(k); }
 
   function slotOf(p) {
     let i = slots.indexOf(p);
@@ -381,7 +382,7 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
       if (c && c.page.gen === c.gen) { c.page.used = frame; return c; }
       const at = place(w, h);
       scratch.width = w; scratch.height = h; paint(sg);
-      flushIfSlotted(at.page); upload(at.page, at.x, at.y, scratch, w, h);
+      upload(at.page, at.x, at.y, scratch, w, h); // a fresh cell: nothing in the pending batch samples it yet
       c = { page: at.page, gen: at.page.gen, x: at.x, y: at.y, w, h, ver: 0 };
       at.page.used = frame; m.set(key, c);
       return c;
