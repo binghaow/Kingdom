@@ -167,7 +167,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       standaloneBytes: opts.standaloneBytes ?? (lowMem ? 40 : touch ? 72 : 160) * 1048576
     };
     const status = { mode: "webgl", version, reason: null, losses: 0, lost: false };
-    const stats = { frames: 0, drawCalls: 0, quads: 0, forwarded: 0, uploads: 0, uploadBytes: 0, pageEvictions: 0, standaloneEvictions: 0, lastFrame: null };
+    const stats = { forwardedBy: {}, frames: 0, drawCalls: 0, quads: 0, forwarded: 0, uploads: 0, uploadBytes: 0, pageEvictions: 0, standaloneEvictions: 0, lastFrame: null };
     let prog, vbo, ibo, loc, pages = [], standalone = /* @__PURE__ */ new Map(), cells = /* @__PURE__ */ new WeakMap(), dead = false;
     let verts = new Float32Array(MAXQ * 4 * FLOATS), nq = 0, slots = [], blendAdd = false, frame = 0, pageSize = PAGE, maxTex = 4096;
     let frameDraws = 0, frameQuads = 0, frameForwarded = 0, restoreTimer = null;
@@ -247,8 +247,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       sg.fillRect(0, 0, 64, 64);
       upload(p0, 4, 0, scratch, 64, 64);
       scratch.width = scratch.height = 1;
-      p0.x = 72;
-      p0.shelfH = 64;
+      p0.nextY = 66;
     }
     function newPage() {
       const tex = gl.createTexture();
@@ -258,7 +257,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      const p = { tex, x: 0, y: 0, shelfH: 0, used: frame, gen: 0, w: pageSize, h: pageSize, index: pages.length };
+      const p = { tex, shelves: [], nextY: 0, used: frame, gen: 0, w: pageSize, h: pageSize, index: pages.length };
       pages.push(p);
       slots.length = 0;
       return p;
@@ -271,30 +270,29 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       slots.length = 0;
     }
     function resetPage(p) {
-      p.x = 0;
-      p.y = 0;
-      p.shelfH = 0;
+      p.shelves = [];
+      p.nextY = p.index === 0 ? 66 : 0;
       p.gen++;
       stats.pageEvictions++;
-      if (p.index === 0) {
-        p.x = 72;
-        p.shelfH = 64;
+    }
+    function tryPage(p, W, H) {
+      const cls = Math.ceil(H / 16) * 16;
+      for (const sh2 of p.shelves) if (sh2.h === cls && sh2.x + W <= p.w) {
+        const at = { page: p, x: sh2.x + 1, y: sh2.y + 1 };
+        sh2.x += W;
+        return at;
       }
+      if (p.nextY + cls > p.h) return null;
+      const sh = { y: p.nextY, h: cls, x: W };
+      p.shelves.push(sh);
+      p.nextY += cls;
+      return { page: p, x: 1, y: sh.y + 1 };
     }
     function place(w, h) {
       const W = w + 2, H = h + 2;
       for (const p2 of pages) {
-        if (p2.x + W > p2.w) {
-          p2.y += p2.shelfH;
-          p2.x = 0;
-          p2.shelfH = 0;
-        }
-        if (p2.y + H <= p2.h && p2.x + W <= p2.w) {
-          const at2 = { page: p2, x: p2.x + 1, y: p2.y + 1 };
-          p2.x += W;
-          if (H > p2.shelfH) p2.shelfH = H;
-          return at2;
-        }
+        const at = tryPage(p2, W, H);
+        if (at) return at;
       }
       let p;
       if (pages.length < budget.pages) p = newPage();
@@ -303,10 +301,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         p = pages.slice().sort((a, b) => a.used - b.used)[0];
         resetPage(p);
       }
-      const at = { page: p, x: p.x + 1, y: p.y + 1 };
-      p.x += W;
-      if (H > p.shelfH) p.shelfH = H;
-      return at;
+      return tryPage(p, W, H);
     }
     function cellFor(img, sx, sy, sw, sh, keyExtra) {
       let m = cells.get(img);
@@ -326,6 +321,10 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       sg.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
       flushIfSlotted(at.page);
       upload(at.page, at.x, at.y, scratch, sw, sh);
+      if (stats.uploadLog) {
+        stats.uploadLog.push([sw, sh, img.width, img.height, img.constructor?.name || "?", ver, c ? 1 : 0]);
+        if (stats.uploadLog.length > 400) stats.uploadLog.shift();
+      }
       if (sw * sh > 65536) {
         scratch.width = scratch.height = 1;
       }
@@ -341,7 +340,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       let e = standalone.get(img);
       const ver = versionOf(img);
       const W = img.width | 0, H = img.height | 0;
-      if (e && e.ver === ver && e.W === W && e.H === H) {
+      if (e && e.W === W && e.H === H && (e.ver === ver || frame - e.at < 30)) {
         e.used = frame;
         return e;
       }
@@ -368,7 +367,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       }
       scratch.width = scratch.height = 1;
       slots.length = 0;
-      e = { tiles, ver, W, H, used: frame, bytes: W * H * 4 };
+      e = { tiles, ver, W, H, used: frame, at: frame, bytes: W * H * 4 };
       standalone.set(img, e);
       let total = 0;
       for (const v of standalone.values()) total += v.bytes;
@@ -557,8 +556,9 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         stats.forwarded += frameForwarded;
         stats.lastFrame = { drawCalls: frameDraws, quads: frameQuads, forwarded: frameForwarded, pages: pages.length, standalone: standalone.size };
       },
-      forwarded() {
+      forwarded(kind) {
         frameForwarded++;
+        if (kind) stats.forwardedBy[kind] = (stats.forwardedBy[kind] || 0) + 1;
       },
       /* image quad: m = [a,b,c,d,e,f] device transform; dest rect in local units */
       image(img, sx, sy, sw, sh, dx, dy, dw, dh, m, alpha, br, sat, add) {
@@ -585,6 +585,13 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         const a = col[3] * alpha, p = pages[0], P = p.w;
         if (disc) corners(p, x0, y0, x1, y1, 4 / P, 0, 68 / P, 64 / P, m, col[0] * a, col[1] * a, col[2] * a, a, 1, 1, add);
         else corners(p, x0, y0, x1, y1, 0.5 / P, 0.5 / P, 1.5 / P, 1.5 / P, m, col[0] * a, col[1] * a, col[2] * a, a, 1, 1, add);
+      },
+      /* a solid line segment in device pixels (stroke), width w */
+      segment(p, q, w, col, alpha, add) {
+        const dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy);
+        if (len < 1e-3) return;
+        const nx = -dy / len * w / 2, ny = dx / len * w / 2, a = col[3] * alpha, P = pages[0].w;
+        quad(pages[0], p[0] + nx, p[1] + ny, q[0] + nx, q[1] + ny, q[0] - nx, q[1] - ny, p[0] - nx, p[1] - ny, 0.5 / P, 0.5 / P, 1.5 / P, 1.5 / P, col[0] * a, col[1] * a, col[2] * a, a, 1, 1, add);
       },
       /* a picture made once by `paint(g)` on the scratch canvas (w x h) and kept in the atlas under (owner, key) */
       impostor(owner, key, w, h, paint) {
@@ -747,7 +754,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
           }
         }
       }
-      if (on()) R.forwarded();
+      if (on()) R.forwarded(img && (img.width | 0) > 0 ? clipDepth >= 0 ? "drawImage:clip" : parseFilter(real.filter, filters) ? "drawImage:blend " + real.globalCompositeOperation : "drawImage:filter " + real.filter : "drawImage:empty");
       if (a5 !== void 0) real.drawImage(img, a1, a2, a3, a4, a5, a6, a7, a8);
       else if (a3 !== void 0) real.drawImage(img, a1, a2, a3, a4);
       else real.drawImage(img, a1, a2);
@@ -760,54 +767,175 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
           return;
         }
       }
-      if (on()) R.forwarded();
+      if (on()) R.forwarded("fillRect:" + (typeof real.fillStyle === "string" ? clipDepth >= 0 ? "clip" : "other" : "pattern"));
       real.fillRect(x, y, w, h);
     };
     sh.clearRect = (x, y, w, h) => {
       real.clearRect(x, y, w, h);
       if (on() && x <= 0 && y <= 0 && m[1] === 0 && m[2] === 0 && x * m[0] + m[4] <= 0 && y * m[3] + m[5] <= 0 && (x + w) * m[0] + m[4] >= real.canvas.width && (y + h) * m[3] + m[5] >= real.canvas.height) R.clear(0, 0, 0);
     };
+    let lines = [], cur = null, dashed = false;
+    const dashStack = [];
+    const origSave = sh.save, origRestore = sh.restore;
+    sh.save = () => {
+      dashStack.push(dashed);
+      origSave();
+    };
+    sh.restore = () => {
+      if (dashStack.length) dashed = dashStack.pop();
+      origRestore();
+    };
+    sh.setLineDash = (d) => {
+      dashed = !!(d && d.length && d.some((v) => v > 0));
+      real.setLineDash(d);
+    };
+    const dev = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+    const scaleOf = () => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+    const start = (p) => {
+      cur = [p];
+      lines.push(cur);
+    };
     sh.beginPath = () => {
       path = [];
+      lines = [];
+      cur = null;
       complex = false;
       real.beginPath();
     };
-    for (const k of ["moveTo", "lineTo", "closePath", "rect", "roundRect", "quadraticCurveTo", "bezierCurveTo", "arcTo"]) if (typeof real[k] === "function") sh[k] = (...a) => {
-      if (k !== "closePath" || path.length !== 1) complex = true;
+    sh.moveTo = (x, y) => {
+      start(dev(x, y));
+      complex = true;
+      real.moveTo(x, y);
+    };
+    sh.lineTo = (x, y) => {
+      const p = dev(x, y);
+      if (cur) cur.push(p);
+      else start(p);
+      complex = true;
+      real.lineTo(x, y);
+    };
+    sh.closePath = () => {
+      if (cur && cur.length > 1) {
+        cur.closed = true;
+        start(cur[0]);
+      }
+      real.closePath();
+    };
+    const curve = (pts, n) => {
+      if (!cur) {
+        start(pts[0]);
+      }
+      const p0 = cur[cur.length - 1];
+      for (let i = 1; i <= n; i++) {
+        const t = i / n, u = 1 - t;
+        if (pts.length === 2) {
+          const [c, e] = pts;
+          cur.push([u * u * p0[0] + 2 * u * t * c[0] + t * t * e[0], u * u * p0[1] + 2 * u * t * c[1] + t * t * e[1]]);
+        } else {
+          const [c1, c2, e] = pts;
+          cur.push([u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * e[0], u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * e[1]]);
+        }
+      }
+    };
+    sh.quadraticCurveTo = (cx, cy, x, y) => {
+      complex = true;
+      curve([dev(cx, cy), dev(x, y)], 6);
+      real.quadraticCurveTo(cx, cy, x, y);
+    };
+    sh.bezierCurveTo = (a1, b1, a2, b2, x, y) => {
+      complex = true;
+      curve([dev(a1, b1), dev(a2, b2), dev(x, y)], 8);
+      real.bezierCurveTo(a1, b1, a2, b2, x, y);
+    };
+    sh.rect = (x, y, w, h) => {
+      complex = true;
+      start(dev(x, y));
+      cur.push(dev(x + w, y), dev(x + w, y + h), dev(x, y + h));
+      cur.closed = true;
+      start(cur[0]);
+      real.rect(x, y, w, h);
+    };
+    for (const k of ["roundRect", "arcTo"]) if (typeof real[k] === "function") sh[k] = (...a) => {
+      complex = true;
+      lines.bad = true;
       real[k](...a);
     };
     const FULL = Math.PI * 2 - 1e-3;
+    const arcPts = (x, y, rx, ry, rot, a0, a1, ccw) => {
+      let span = a1 - a0;
+      if (Math.abs(span) >= FULL) span = ccw ? -Math.PI * 2 : Math.PI * 2;
+      else if (!ccw && span < 0) span += Math.PI * 2 * Math.ceil(-span / (Math.PI * 2));
+      else if (ccw && span > 0) span -= Math.PI * 2 * Math.ceil(span / (Math.PI * 2));
+      const n = Math.max(8, Math.min(48, Math.ceil(Math.max(rx, ry) * scaleOf() * Math.abs(span) / 6))), cs = Math.cos(rot), sn = Math.sin(rot);
+      for (let i = 0; i <= n; i++) {
+        const t = a0 + span * i / n, ex = Math.cos(t) * rx, ey = Math.sin(t) * ry, p = dev(x + ex * cs - ey * sn, y + ex * sn + ey * cs);
+        if (cur) cur.push(p);
+        else start(p);
+      }
+      if (Math.abs(a1 - a0) >= FULL) {
+        cur.closed = true;
+        start(cur[cur.length - 1]);
+      }
+    };
     sh.ellipse = (x, y, rx, ry, rot, a0, a1, ccw) => {
-      if (Math.abs(a1 - a0) >= FULL && !path.length) path.push([x, y, rx, ry, rot || 0]);
-      else complex = true;
+      if (Math.abs(a1 - a0) >= FULL) {
+        path.push([x, y, rx, ry, rot || 0, m]);
+        cur = null;
+      } else complex = true;
+      if (rx > 0 && ry > 0) arcPts(x, y, rx, ry, rot || 0, a0, a1, ccw);
       real.ellipse(x, y, rx, ry, rot, a0, a1, ccw);
     };
     sh.arc = (x, y, r, a0, a1, ccw) => {
-      if (Math.abs(a1 - a0) >= FULL && !path.length) path.push([x, y, r, r, 0]);
-      else complex = true;
+      if (Math.abs(a1 - a0) >= FULL) {
+        path.push([x, y, r, r, 0, m]);
+        cur = null;
+      } else complex = true;
+      if (r > 0) arcPts(x, y, r, r, 0, a0, a1, ccw);
       real.arc(x, y, r, a0, a1, ccw);
     };
     sh.fill = (...a) => {
-      if (!a.length && on() && !complex && path.length === 1 && plain() && noFilter()) {
+      if (!a.length && on() && !complex && path.length && plain() && noFilter()) {
         const b = blend(), c = parseColor(real.fillStyle, colors);
         if (b >= 0 && c) {
-          const [x, y, rx, ry, rot] = path[0];
-          if (rot) {
-            const saved = m;
-            mul(1, 0, 0, 1, x, y);
-            const cs = Math.cos(rot), sn = Math.sin(rot);
-            mul(cs, sn, -sn, cs, 0, 0);
-            R.solid(-rx, -ry, rx, ry, m, c, real.globalAlpha, true, b === 1);
-            m = saved;
-          } else R.solid(x - rx, y - ry, x + rx, y + ry, m, c, real.globalAlpha, true, b === 1);
+          const saved = m;
+          for (const [x, y, rx, ry, rot, pm] of path) {
+            m = pm;
+            if (rot) {
+              mul(1, 0, 0, 1, x, y);
+              const cs = Math.cos(rot), sn = Math.sin(rot);
+              mul(cs, sn, -sn, cs, 0, 0);
+              R.solid(-rx, -ry, rx, ry, m, c, real.globalAlpha, true, b === 1);
+            } else R.solid(x - rx, y - ry, x + rx, y + ry, m, c, real.globalAlpha, true, b === 1);
+          }
+          m = saved;
           return;
         }
       }
-      if (on()) R.forwarded();
+      if (on()) R.forwarded(a.length ? "fill:path2d" : complex ? "fill:path" : typeof real.fillStyle !== "string" ? "fill:gradient" : "fill:other");
       real.fill(...a);
     };
-    for (const k of ["stroke", "fillText", "strokeText", "strokeRect", "putImageData"]) sh[k] = (...a) => {
-      if (on()) R.forwarded();
+    sh.stroke = (...a) => {
+      if (!a.length && on() && !lines.bad && !dashed && plain() && noFilter()) {
+        const b = blend(), c = parseColor(real.strokeStyle, colors);
+        if (b >= 0 && c) {
+          let w = real.lineWidth * scaleOf(), al = real.globalAlpha;
+          if (w < 1) {
+            al *= w;
+            w = 1;
+          }
+          for (const l of lines) {
+            const n = l.length;
+            for (let i = 1; i < n; i++) R.segment(l[i - 1], l[i], w, c, al, b === 1);
+            if (l.closed && n > 2) R.segment(l[n - 1], l[0], w, c, al, b === 1);
+          }
+          return;
+        }
+      }
+      if (on()) R.forwarded(a.length ? "stroke:path2d" : dashed ? "stroke:dash" : typeof real.strokeStyle !== "string" ? "stroke:gradient" : "stroke:other");
+      real.stroke(...a);
+    };
+    for (const k of ["fillText", "strokeText", "strokeRect", "putImageData"]) sh[k] = (...a) => {
+      if (on()) R.forwarded(k);
       real[k](...a);
     };
     Object.defineProperty(sh, "canvas", { get: () => real.canvas });
