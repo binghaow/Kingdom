@@ -26,7 +26,7 @@
    step adds to CanvasRenderingContext2D drawing methods (only in WebGL mode). */
 
 const PAGE = 2048, SLOTS = 8, MAXQ = 8192, FLOATS = 12; // x y u v page r g b a bright sat _
-const STANDALONE_AREA = 300 * 300;
+const STANDALONE_AREA = 520 * 520, ATLAS_MAX = 1024; // bigger sources (baked terrain, fog, panoramas) get standalone textures
 
 const VS = `attribute vec2 a_pos;attribute vec2 a_uv;attribute float a_page;attribute vec4 a_col;attribute vec2 a_fx;
 uniform vec2 u_res;varying vec2 v_uv;varying float v_page;varying vec4 v_col;varying vec2 v_fx;
@@ -284,7 +284,7 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
     image(img, sx, sy, sw, sh, dx, dy, dw, dh, m, alpha, br, sat, add) {
       const W = img.width, H = img.height;
       if (!(W > 0 && H > 0) || !(sw > 0 && sh > 0)) return true;
-      const big = sw * sh > STANDALONE_AREA || sw > pageSize - 2 || sh > pageSize - 2;
+      const big = sw * sh > STANDALONE_AREA || sw > ATLAS_MAX || sh > ATLAS_MAX;
       if (big) {
         const e = standaloneFor(img);
         for (const t of e.tiles) {
