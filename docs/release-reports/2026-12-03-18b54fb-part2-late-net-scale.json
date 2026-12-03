@@ -1,0 +1,1170 @@
+{
+ "verdict": "WARN",
+ "meta": {
+  "commit": "18b54fb",
+  "branch": "feature/p6-render",
+  "dirty": false,
+  "date": "2026-12-03T14:44:44.870Z",
+  "mode": "full",
+  "node": "v22.23.4",
+  "cpus": 2,
+  "platform": "linux",
+  "arch": "x64",
+  "cpuModel": "Intel(R) Xeon(R) Processor @ 2.10GHz"
+ },
+ "baseline": {
+  "commit": "fb70bd1",
+  "branch": "claude/release-gates",
+  "dirty": false,
+  "date": "2026-11-11T11:22:10.435Z",
+  "mode": "full",
+  "node": "v22.23.4",
+  "cpus": 2,
+  "platform": "linux"
+ },
+ "checks": [
+  {
+   "area": "联机",
+   "name": "2 人 opening t=0s CPU/轮询 均值",
+   "value": 18.2,
+   "baseline": 14.6,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人 opening t=0s CPU/轮询 p95",
+   "value": 51.6,
+   "baseline": 31.5,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人 opening t=0s 恢复后首步（缓存）",
+   "value": 0.8759999999999764,
+   "baseline": 0.7,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人 opening t=0s 响应",
+   "value": 37.1,
+   "baseline": 37.2,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人 opening t=0s 响应 gzip",
+   "value": 9.5,
+   "baseline": 9.5,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人 bot t~60s CPU/轮询 均值",
+   "value": 18.6,
+   "baseline": 15.3,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人 bot t~60s CPU/轮询 p95",
+   "value": 33.7,
+   "baseline": 26.4,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人 bot t~60s 恢复后首步（缓存）",
+   "value": 0.8589999999999236,
+   "baseline": 1.7,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人 bot t~60s 响应",
+   "value": 54.2,
+   "baseline": 53.6,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人 bot t~60s 响应 gzip",
+   "value": 6.8,
+   "baseline": 6.6,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 opening t=0s CPU/轮询 均值",
+   "value": 32.4,
+   "baseline": 31.2,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 opening t=0s CPU/轮询 p95",
+   "value": 77.5,
+   "baseline": 61.2,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 opening t=0s 恢复后首步（缓存）",
+   "value": 3.0720000000001164,
+   "baseline": 3.9,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 opening t=0s 响应",
+   "value": 16,
+   "baseline": 17,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 opening t=0s 响应 gzip",
+   "value": 4,
+   "baseline": 4.1,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~60s CPU/轮询 均值",
+   "value": 36.2,
+   "baseline": 39.2,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~60s CPU/轮询 p95",
+   "value": 68.1,
+   "baseline": 69,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~60s 恢复后首步（缓存）",
+   "value": 3.2080000000005384,
+   "baseline": 6,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~60s 响应",
+   "value": 28.2,
+   "baseline": 29.8,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~60s 响应 gzip",
+   "value": 7.1,
+   "baseline": 8,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~180s CPU/轮询 均值",
+   "value": 45.6,
+   "baseline": 65.8,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~180s CPU/轮询 p95",
+   "value": 70.6,
+   "baseline": 130,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~180s 恢复后首步（缓存）",
+   "value": 5.90900000000147,
+   "baseline": 12,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~180s 响应",
+   "value": 61.9,
+   "baseline": 69.6,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 bot t~180s 响应 gzip",
+   "value": 8.1,
+   "baseline": 8.6,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 4x140 units, advancing/combat CPU/轮询 均值",
+   "value": 87.8,
+   "baseline": 189.5,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 4x140 units, advancing/combat CPU/轮询 p95",
+   "value": 136.5,
+   "baseline": 274.6,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 4x140 units, advancing/combat 恢复后首步（缓存）",
+   "value": 16.270000000000437,
+   "baseline": 99.2,
+   "unit": "ms",
+   "rule": "server",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 4x140 units, advancing/combat 响应",
+   "value": 209,
+   "baseline": 246,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 4x140 units, advancing/combat 响应 gzip",
+   "value": 23.9,
+   "baseline": 24.2,
+   "unit": "KB",
+   "rule": "size",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "同时到达冲突重算 次/请求",
+   "value": 1.4,
+   "baseline": 1.29,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "同时到达 额外 CPU",
+   "value": 276.4,
+   "baseline": 241.8,
+   "unit": "ms",
+   "rule": "timingNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人开局 RTT 40 首次权威位移（模型）",
+   "value": 462,
+   "baseline": 452,
+   "unit": "ms",
+   "rule": "derived",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人开局 RTT 100 首次权威位移（模型）",
+   "value": 575,
+   "baseline": 563,
+   "unit": "ms",
+   "rule": "derived",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "2 人开局 RTT 200 首次权威位移（模型）",
+   "value": 767,
+   "baseline": 757,
+   "unit": "ms",
+   "rule": "derived",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 ~170 单位 RTT 40 首次权威位移（模型）",
+   "value": 524,
+   "baseline": 655,
+   "unit": "ms",
+   "rule": "derived",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 ~170 单位 RTT 100 首次权威位移（模型）",
+   "value": 648,
+   "baseline": 847,
+   "unit": "ms",
+   "rule": "derived",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 ~170 单位 RTT 200 首次权威位移（模型）",
+   "value": 925,
+   "baseline": 1097,
+   "unit": "ms",
+   "rule": "derived",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 ~570 单位对攻 RTT 40 首次权威位移（模型）",
+   "value": 1115,
+   "baseline": 1738,
+   "unit": "ms",
+   "rule": "derived",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 ~570 单位对攻 RTT 100 首次权威位移（模型）",
+   "value": 990,
+   "baseline": 1982,
+   "unit": "ms",
+   "rule": "derived",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机",
+   "name": "4 人 ~570 单位对攻 RTT 200 首次权威位移（模型）",
+   "value": 1309,
+   "baseline": 1973,
+   "unit": "ms",
+   "rule": "derived",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "397 单位 每步均值",
+   "value": 5.26,
+   "baseline": 7.16,
+   "unit": "ms",
+   "rule": "timing",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "397 单位 每步 p50",
+   "value": 4.15,
+   "baseline": 6.29,
+   "unit": "ms",
+   "rule": "timing",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "397 单位 每步 p95",
+   "value": 11.55,
+   "baseline": 13.38,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "397 单位 >40 ms 尖峰（第 20 步后，P0 验收：0）",
+   "value": 0,
+   "baseline": 0,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "397 单位 每步最大值（第 20 步后）",
+   "value": 36,
+   "baseline": 23.54,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 帧间隔 p50",
+   "value": 91.7,
+   "baseline": 64.14,
+   "unit": "ms",
+   "rule": "timingNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 帧间隔 p95",
+   "value": 116.7,
+   "baseline": 96.13,
+   "unit": "ms",
+   "rule": "timingNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 sim.tick p95",
+   "value": 7.8,
+   "baseline": 10.69,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 HUD render p50",
+   "value": 25.9,
+   "baseline": 14.84,
+   "unit": "ms",
+   "rule": "hud",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 HUD update p50",
+   "value": 0.3,
+   "baseline": 8.77,
+   "unit": "ms",
+   "rule": "hud",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "drawImage/帧",
+   "value": 635.3,
+   "baseline": 656,
+   "unit": "",
+   "rule": "countNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "save/帧",
+   "value": 1221.8,
+   "baseline": 1268.5,
+   "unit": "",
+   "rule": "countNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "getImageData/帧",
+   "value": 0,
+   "baseline": 0.5,
+   "unit": "",
+   "rule": "countNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "默认路径",
+   "value": "Worker",
+   "baseline": null,
+   "unit": "",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "P6-A 起默认在 Web Worker 里模拟；上面的帧间隔/HUD/绘制次数取自默认页面，sim.tick p95 取自 ?simWorker=0 对照"
+  },
+  {
+   "area": "后期",
+   "name": "主线程 JS/帧（默认 Worker）",
+   "value": 32.1,
+   "baseline": 30.7,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "update 0.3 ms，帧应用 0.71 ms；Worker 每秒 21 步，每步 12.2 ms，组帧 4.62 ms"
+  },
+  {
+   "area": "后期",
+   "name": "主线程 JS/帧（?simWorker=0 对照）",
+   "value": 30.7,
+   "baseline": null,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "帧间隔 p50 75.1 / p95 116.7 ms，update 9 ms，render 18.9 ms"
+  },
+  {
+   "area": "后期",
+   "name": "Worker 回退/页面错误",
+   "value": 0,
+   "baseline": 0,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": "Worker 全程运行，无错误"
+  },
+  {
+   "area": "后期",
+   "name": "WebGL（只算 JS，不光栅化）帧间隔 p50/p95（默认 Worker + ?renderer=webgl&glnull=1）",
+   "value": "33.4/75",
+   "baseline": "91.7/116.7",
+   "unit": "ms",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "主线程 JS/帧 30.6 ms（Canvas 2D 32.1）；render p50 23.1 ms（25.9）；每帧 draw call 13.4（Canvas 2D drawImage 635.3），四边形 4853.3，转交叠加层 14"
+  },
+  {
+   "area": "后期",
+   "name": "WebGL 回退/页面错误",
+   "value": 0,
+   "baseline": 0,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": "WebGL 全程运行"
+  },
+  {
+   "area": "联机红线",
+   "name": "锁步 4 人 coast_l 开局第 1 步",
+   "value": 7.0094500000122935,
+   "baseline": 100,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机红线",
+   "name": "锁步 4 人 coast_l 快照恢复第 1 步",
+   "value": 2.3160100000095554,
+   "baseline": 100,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机红线",
+   "name": "2 人开局 服务端恢复后首步（缓存命中）",
+   "value": 0.8759999999999764,
+   "baseline": 100,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "联机红线",
+   "name": "4 人开局 服务端恢复后首步（缓存命中）",
+   "value": 3.0720000000001164,
+   "baseline": 100,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "规模 P1",
+   "name": "1005 单位 5 国 8 组 每步均值（预算 ≤ 8）",
+   "value": 11.29,
+   "baseline": null,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "超预算 1.41 倍（P5 目标，只记录）"
+  },
+  {
+   "area": "规模 P1",
+   "name": "1005 单位 5 国 8 组 每步 p95（预算 ≤ 16）",
+   "value": 21.71,
+   "baseline": null,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "超预算 1.36 倍（只记录）"
+  },
+  {
+   "area": "规模 P1",
+   "name": "1005 单位 5 国 8 组 每步最大值",
+   "value": 56.62,
+   "baseline": null,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "只记录"
+  },
+  {
+   "area": "规模 P1",
+   "name": "1005 单位 5 国 8 组 >40 ms 步（第 20 步后）",
+   "value": 2,
+   "baseline": null,
+   "unit": "",
+   "rule": "custom",
+   "status": "WARN",
+   "why": "2 次（全程 3 次）；P5 前预期存在，只记录不判 FAIL"
+  },
+  {
+   "area": "规模 P1",
+   "name": "1005 单位 5 国 8 组 多次运行状态一致",
+   "value": 1,
+   "baseline": null,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "规模 P1",
+   "name": "录像回放一致 cliff_s-2p（3 次）",
+   "value": 1,
+   "baseline": null,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "规模 P1",
+   "name": "录像回放一致 coast_s-2p（3 次）",
+   "value": 1,
+   "baseline": null,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "规模 P1",
+   "name": "录像回放一致 lake_s-3p（3 次）",
+   "value": 1,
+   "baseline": null,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "规模 P1",
+   "name": "录像回放一致 straits-4p（3 次）",
+   "value": 1,
+   "baseline": null,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": ""
+  }
+ ],
+ "results": {
+  "late": {
+   "sim": {
+    "units": 397,
+    "steps": 600,
+    "reps": 3,
+    "meanMs": 5.26,
+    "p50": 4.15,
+    "p95": 11.55,
+    "max": 43.3,
+    "over40": 1,
+    "over40Steady": 0,
+    "maxSteady": 36,
+    "over25": 4,
+    "fingerprint": "45df25f4"
+   },
+   "browser": {
+    "viewport": "1920x1080",
+    "units": 412,
+    "unitsAlive": 366.5,
+    "frames": [
+     101,
+     130
+    ],
+    "fps": 11,
+    "mainJsPerFrame": 32.1,
+    "mainTaskPerFrame": 90.8,
+    "frameP50": 91.7,
+    "frameP95": 116.7,
+    "simP50": 0,
+    "simP95": 0,
+    "renderP50": 25.9,
+    "renderP95": 41,
+    "updateP50": 0.3,
+    "updateP95": 0.6,
+    "drawImagePerFrame": 635.3,
+    "savePerFrame": 1221.8,
+    "getImageDataPerFrame": 0,
+    "errors": [],
+    "path": "worker",
+    "stepsPerSec": 21,
+    "workerTickMs": 12.2,
+    "frameBuildMs": 4.62,
+    "applyMs": 0.71,
+    "owedDropped": 0,
+    "fallback": null
+   },
+   "main": {
+    "viewport": "1920x1080",
+    "units": 412,
+    "unitsAlive": 365.5,
+    "frames": [
+     136,
+     102
+    ],
+    "fps": 13.5,
+    "mainJsPerFrame": 30.7,
+    "mainTaskPerFrame": 88.3,
+    "frameP50": 75.1,
+    "frameP95": 116.7,
+    "simP50": 4.5,
+    "simP95": 7.8,
+    "renderP50": 18.9,
+    "renderP95": 30.7,
+    "updateP50": 9,
+    "updateP95": 19.2,
+    "drawImagePerFrame": 573.3,
+    "savePerFrame": 1207.3,
+    "getImageDataPerFrame": 0.5,
+    "errors": [],
+    "path": "main"
+   },
+   "webgl": {
+    "viewport": "1920x1080",
+    "units": 412,
+    "unitsAlive": 365,
+    "frames": [
+     245,
+     231
+    ],
+    "fps": 29.9,
+    "mainJsPerFrame": 30.6,
+    "mainTaskPerFrame": 42.5,
+    "frameP50": 33.4,
+    "frameP95": 75,
+    "simP50": 0,
+    "simP95": 0,
+    "renderP50": 23.1,
+    "renderP95": 48.6,
+    "updateP50": 0.2,
+    "updateP95": 3.6,
+    "drawImagePerFrame": 20.5,
+    "savePerFrame": 1106,
+    "getImageDataPerFrame": 0,
+    "errors": [],
+    "path": "worker",
+    "renderer": "webgl",
+    "gl": {
+     "mode": "webgl",
+     "reason": null,
+     "drawCallsPerFrame": 13.4,
+     "quadsPerFrame": 4853.3,
+     "forwardedPerFrame": 14,
+     "uploadsMB": 65.8,
+     "memory": {
+      "pages": 8,
+      "pageBytes": 134217728,
+      "standalone": 1,
+      "standaloneBytes": 34015520,
+      "budget": {
+       "pages": 8,
+       "standaloneBytes": 167772160
+      }
+     }
+    },
+    "fallback": null
+   }
+  },
+  "net": {
+   "reps": 3,
+   "opening": [
+    {
+     "label": "opening t=0s",
+     "units": 27,
+     "cpuMeanMs": 18.2,
+     "cpuP50": 15.4,
+     "cpuP95": 51.6,
+     "cpuMax": 59.8,
+     "respKB": 37.1,
+     "respGzKB": 9.5,
+     "storedGzKB": 34.9,
+     "firstTickAfterHydrateMs": 0.8,
+     "firstTickCachedMs": 0.8759999999999764
+    },
+    {
+     "label": "bot t~60s",
+     "units": 60,
+     "cpuMeanMs": 18.6,
+     "cpuP50": 17.2,
+     "cpuP95": 33.7,
+     "cpuMax": 42.3,
+     "respKB": 54.2,
+     "respGzKB": 6.8,
+     "storedGzKB": 41,
+     "firstTickAfterHydrateMs": 1,
+     "firstTickCachedMs": 0.8589999999999236
+    }
+   ],
+   "fourSeats": [
+    {
+     "label": "opening t=0s",
+     "units": 47,
+     "cpuMeanMs": 32.4,
+     "cpuP50": 27.2,
+     "cpuP95": 77.5,
+     "cpuMax": 77.8,
+     "respKB": 16,
+     "respGzKB": 4,
+     "storedGzKB": 66.1,
+     "firstTickAfterHydrateMs": 1.3,
+     "firstTickCachedMs": 3.0720000000001164
+    },
+    {
+     "label": "bot t~60s",
+     "units": 109,
+     "cpuMeanMs": 36.2,
+     "cpuP50": 33.5,
+     "cpuP95": 68.1,
+     "cpuMax": 77,
+     "respKB": 28.2,
+     "respGzKB": 7.1,
+     "storedGzKB": 76.9,
+     "firstTickAfterHydrateMs": 67.2,
+     "firstTickCachedMs": 3.2080000000005384
+    },
+    {
+     "label": "bot t~180s",
+     "units": 209,
+     "cpuMeanMs": 45.6,
+     "cpuP50": 43.7,
+     "cpuP95": 70.6,
+     "cpuMax": 101.2,
+     "respKB": 61.9,
+     "respGzKB": 8.1,
+     "storedGzKB": 102.6,
+     "firstTickAfterHydrateMs": 103.2,
+     "firstTickCachedMs": 5.90900000000147
+    },
+    {
+     "label": "4x140 units, advancing/combat",
+     "units": 571,
+     "cpuMeanMs": 87.8,
+     "cpuP50": 82.4,
+     "cpuP95": 136.5,
+     "cpuMax": 152.3,
+     "respKB": 209,
+     "respGzKB": 23.9,
+     "storedGzKB": 147.8,
+     "firstTickAfterHydrateMs": 86.6,
+     "firstTickCachedMs": 16.270000000000437
+    }
+   ],
+   "conflicts": {
+    "rounds": 12,
+    "requests": 48,
+    "lostRaces": 67,
+    "conflictsPerReq": 1.4,
+    "failedRequests": 0,
+    "cpuPerRoundSequentialMs": 137.1,
+    "cpuPerRoundSimultaneousMs": 276.4,
+    "extraCpuPct": 102
+   },
+   "lockstep": {
+    "mapId": "coast_l",
+    "seats": 4,
+    "freshTick1Ms": 7.0094500000122935,
+    "resumeTick1Ms": 2.3160100000095554,
+    "freshSetupMs": 320,
+    "resumeSetupMs": 83
+   },
+   "latency": [
+    {
+     "scenario": "2 人开局",
+     "seats": 2,
+     "rttMs": 40,
+     "d1Ms": 20,
+     "cpuMs": 18.2,
+     "conflictsPerReqModel": 0.46,
+     "ackMeanMs": 159,
+     "ackP95Ms": 322,
+     "firstMoveMeanMs": 462,
+     "firstMoveP95Ms": 651,
+     "ownUnitOnScreen": "next frame (local prediction)"
+    },
+    {
+     "scenario": "2 人开局",
+     "seats": 2,
+     "rttMs": 100,
+     "d1Ms": 20,
+     "cpuMs": 18.2,
+     "conflictsPerReqModel": 0.38,
+     "ackMeanMs": 239,
+     "ackP95Ms": 416,
+     "firstMoveMeanMs": 575,
+     "firstMoveP95Ms": 773,
+     "ownUnitOnScreen": "next frame (local prediction)"
+    },
+    {
+     "scenario": "2 人开局",
+     "seats": 2,
+     "rttMs": 200,
+     "d1Ms": 20,
+     "cpuMs": 18.2,
+     "conflictsPerReqModel": 0,
+     "ackMeanMs": 359,
+     "ackP95Ms": 514,
+     "firstMoveMeanMs": 767,
+     "firstMoveP95Ms": 925,
+     "ownUnitOnScreen": "next frame (local prediction)"
+    },
+    {
+     "scenario": "4 人 ~170 单位",
+     "seats": 4,
+     "rttMs": 40,
+     "d1Ms": 20,
+     "cpuMs": 45.6,
+     "conflictsPerReqModel": 0.38,
+     "ackMeanMs": 206,
+     "ackP95Ms": 420,
+     "firstMoveMeanMs": 524,
+     "firstMoveP95Ms": 770,
+     "ownUnitOnScreen": "next frame (local prediction)"
+    },
+    {
+     "scenario": "4 人 ~170 单位",
+     "seats": 4,
+     "rttMs": 100,
+     "d1Ms": 20,
+     "cpuMs": 45.6,
+     "conflictsPerReqModel": 0.28,
+     "ackMeanMs": 284,
+     "ackP95Ms": 480,
+     "firstMoveMeanMs": 648,
+     "firstMoveP95Ms": 883,
+     "ownUnitOnScreen": "next frame (local prediction)"
+    },
+    {
+     "scenario": "4 人 ~170 单位",
+     "seats": 4,
+     "rttMs": 200,
+     "d1Ms": 20,
+     "cpuMs": 45.6,
+     "conflictsPerReqModel": 0.34,
+     "ackMeanMs": 455,
+     "ackP95Ms": 689,
+     "firstMoveMeanMs": 925,
+     "firstMoveP95Ms": 1199,
+     "ownUnitOnScreen": "next frame (local prediction)"
+    },
+    {
+     "scenario": "4 人 ~570 单位对攻",
+     "seats": 4,
+     "rttMs": 40,
+     "d1Ms": 20,
+     "cpuMs": 87.8,
+     "conflictsPerReqModel": 1.81,
+     "ackMeanMs": 567,
+     "ackP95Ms": 1139,
+     "firstMoveMeanMs": 1115,
+     "firstMoveP95Ms": 1825,
+     "ownUnitOnScreen": "next frame (local prediction)"
+    },
+    {
+     "scenario": "4 人 ~570 单位对攻",
+     "seats": 4,
+     "rttMs": 100,
+     "d1Ms": 20,
+     "cpuMs": 87.8,
+     "conflictsPerReqModel": 0.86,
+     "ackMeanMs": 491,
+     "ackP95Ms": 947,
+     "firstMoveMeanMs": 990,
+     "firstMoveP95Ms": 1527,
+     "ownUnitOnScreen": "next frame (local prediction)"
+    },
+    {
+     "scenario": "4 人 ~570 单位对攻",
+     "seats": 4,
+     "rttMs": 200,
+     "d1Ms": 20,
+     "cpuMs": 87.8,
+     "conflictsPerReqModel": 1.05,
+     "ackMeanMs": 687,
+     "ackP95Ms": 1203,
+     "firstMoveMeanMs": 1309,
+     "firstMoveP95Ms": 1917,
+     "ownUnitOnScreen": "next frame (local prediction)"
+    }
+   ],
+   "assumptions": "RTT 40/100/200 ms 与 D1 往返 20 ms 为假设值；CPU 为本机 Node 实测（内存 SQLite），不是 Cloudflare Worker / D1 实测。"
+  },
+  "scale": {
+   "sim": {
+    "units": 1005,
+    "nations": 5,
+    "sides": 8,
+    "note": "5 nations (seat maximum) x 200 units; armies split into 8 battle groups",
+    "steps": 600,
+    "reps": 3,
+    "meanMs": 11.29,
+    "p50": 9.54,
+    "p95": 21.71,
+    "max": 56.62,
+    "over40": 3,
+    "over40Steady": 2,
+    "maxSteady": 54.36,
+    "over16": 82,
+    "checksums": [
+     "8e81efe5",
+     "8e81efe5",
+     "8e81efe5"
+    ],
+    "deterministic": true
+   },
+   "replays": [
+    {
+     "replay": "cliff_s-2p",
+     "steps": 1200,
+     "commands": 18,
+     "checksums": 60,
+     "same": true,
+     "matchesRecorded": true,
+     "final": "898e4b22",
+     "recorded": "898e4b22",
+     "resultMismatch": 0
+    },
+    {
+     "replay": "coast_s-2p",
+     "steps": 1200,
+     "commands": 17,
+     "checksums": 60,
+     "same": true,
+     "matchesRecorded": true,
+     "final": "1295b3dc",
+     "recorded": "1295b3dc",
+     "resultMismatch": 0
+    },
+    {
+     "replay": "lake_s-3p",
+     "steps": 1200,
+     "commands": 17,
+     "checksums": 60,
+     "same": true,
+     "matchesRecorded": true,
+     "final": "b2a72980",
+     "recorded": "b2a72980",
+     "resultMismatch": 0
+    },
+    {
+     "replay": "straits-4p",
+     "steps": 1200,
+     "commands": 17,
+     "checksums": 60,
+     "same": true,
+     "matchesRecorded": true,
+     "final": "1db8d859",
+     "recorded": "1db8d859",
+     "resultMismatch": 0
+    }
+   ]
+  },
+  "calibrationMs": 50.4
+ }
+}

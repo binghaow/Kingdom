@@ -58,6 +58,8 @@ P6-A（2026-12-02，`feature/p6-render` `40544c2`，见 `docs/p6/progress.md` A 
 
 P6-B 第一段（2026-12-02，`feature/p6-render` `1db12ad`，见 `docs/p6/progress.md` B 节、`docs/p6/render-inventory.md`）：渲染通道注册表（五层、16 个通道，冻结现有包装）；原生 WebGL 精灵渲染器 `?renderer=webgl` 或聊天“显卡渲染”（**默认仍是 Canvas 2D**）：drawImage、椭圆、纯色矩形、描边批量成四边形，地形切块纹理，图集预算（电脑 128 MB / 触屏 64 MB）+ LRU，上下文丢失退回 2D 不白屏，远景单位替身。headless 每帧绘制调用 400–650 → 38–96；但 SwiftShader 无 GPU，帧时间反而更长（后期 66.7 → 266.7 ms），**是否达到 60/30 帧需真机测**。
 
+P6-B 第二段（2026-12-03，`feature/p6-render` `18b54fb`，见 `docs/p6/progress.md`）：WebGL 模式下实体与草地通道“录制一次、按数据重放”，文字与多边形进 WebGL（转交 2D 叠加层 77 → 9 次/帧）。headless 后期约 400 单位、只算 JS（不光栅化）：WebGL draw call 13.4 次/帧，render p50 23.1 ms（Canvas 2D 25.9），主线程 JS 30.6 ms（32.1）。release-check 两段合计 126 PASS / 1 WARN / 0 FAIL。默认仍 Canvas 2D，**真机未测**。
+
 ## 3. 目标架构
 
 ```
