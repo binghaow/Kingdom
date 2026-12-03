@@ -125,7 +125,6 @@ function statRow(p){const bonus=p.bonusDamage;let h='<div class="ui-stats">';
  return h+'<button class="ui-more" type="button" aria-label="'+esc(tr('查看兵种详细数值'))+'">ⓘ</button></div>'}
 let panel,focus=null,lastSel='',lastSig='';
 function ensure(){if(panel)return panel;panel=document.createElement('div');panel.id='unit-intel';panel.dataset.i18nIgnore='true';panel.hidden=true;document.querySelector('footer .selection')?.append(panel);
- if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(!panel.hidden)document.documentElement.style.setProperty('--ui-h',Math.ceil(panel.getBoundingClientRect().height)+'px')}).observe(panel);
  panel.addEventListener('click',ev=>{const g=ev.target.closest('[data-focus]');if(g){focus=g.dataset.focus==='*'?null:g.dataset.focus;lastSig='';ev.stopPropagation();return}if(ev.target.closest('.ui-more')&&panel._show){ev.stopPropagation();panel._show()}});
  document.addEventListener('kingdom-language-change',()=>{lastSig=''});return panel}
 /* Bottom panel. Returns true when it handled the selection (units), false to let the old stat bar show (buildings, resources). */
