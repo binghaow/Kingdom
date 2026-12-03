@@ -78,7 +78,8 @@
   var SLOTS = 8;
   var MAXQ = 8192;
   var FLOATS = 12;
-  var STANDALONE_AREA = 300 * 300;
+  var STANDALONE_AREA = 520 * 520;
+  var ATLAS_MAX = 1024;
   var VS = `attribute vec2 a_pos;attribute vec2 a_uv;attribute float a_page;attribute vec4 a_col;attribute vec2 a_fx;
 uniform vec2 u_res;varying vec2 v_uv;varying float v_page;varying vec4 v_col;varying vec2 v_fx;
 void main(){v_uv=a_uv;v_page=a_page;v_col=a_col;v_fx=a_fx;gl_Position=vec4(a_pos.x/u_res.x*2.0-1.0,1.0-a_pos.y/u_res.y*2.0,0.0,1.0);}`;
@@ -563,7 +564,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       image(img, sx, sy, sw, sh, dx, dy, dw, dh, m, alpha, br, sat, add) {
         const W = img.width, H = img.height;
         if (!(W > 0 && H > 0) || !(sw > 0 && sh > 0)) return true;
-        const big = sw * sh > STANDALONE_AREA || sw > pageSize - 2 || sh > pageSize - 2;
+        const big = sw * sh > STANDALONE_AREA || sw > ATLAS_MAX || sh > ATLAS_MAX;
         if (big) {
           const e = standaloneFor(img);
           for (const t of e.tiles) {
