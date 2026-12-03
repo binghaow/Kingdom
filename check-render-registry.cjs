@@ -33,7 +33,7 @@ const ALLOW = {"visuals.js":{"unit":1,"building":1,"node":1,"atmosphere":1},"mar
   assert.match(exp, /registerEntity\('node','buildings'[^;]*registerEntity\('building','buildings'[^;]*registerEntity\('unit','units'/);
   console.log('  registry order + expansion.js passes ok (' + ids.length + ' passes, 3 entity drawers)');
   const { rendererPreference } = await import(pathToFileURL(path.join(__dirname, 'src/render/index.js')).href);
-  assert.equal(rendererPreference(null, null), 'canvas2d'); assert.equal(rendererPreference(null, 'webgl'), 'webgl');
+  assert.equal(rendererPreference(null, null), 'webgl'); assert.equal(rendererPreference(null, 'canvas2d'), 'canvas2d'); assert.equal(rendererPreference(null, 'webgl'), 'webgl');
   assert.equal(rendererPreference('canvas2d', 'webgl'), 'canvas2d'); assert.equal(rendererPreference('webgl', null), 'webgl');
   assert.match(fs.readFileSync(path.join(__dirname, 'public/chat-ui.js'), 'utf8'), /显卡渲染[\s\S]*kingdom-renderer/);
   console.log('PASS render registry (no new wrappers, pass order, renderer switch)');

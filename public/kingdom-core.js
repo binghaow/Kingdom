@@ -1133,7 +1133,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
   var LOD_ZOOM = 0.72;
   function rendererPreference(q, stored) {
     if (q === "webgl" || q === "canvas2d") return q;
-    return stored === "webgl" ? "webgl" : "canvas2d";
+    return stored === "canvas2d" ? "canvas2d" : "webgl";
   }
   function createRender(root2, query2) {
     let stored = null;

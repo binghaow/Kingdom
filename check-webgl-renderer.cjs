@@ -35,8 +35,11 @@ const ok = (m) => console.log('  ok ' + m);
   try {
     // 1. default + WebGL 2
     let { ctx, p } = await open('?simWorker=0');
-    assert.equal(await p.evaluate(() => KingdomCore.render.mode + '|' + !!document.getElementById('world-gl')), 'canvas2d|false', 'default renderer must stay Canvas 2D');
-    await ctx.close(); ok('default page: Canvas 2D, no WebGL canvas');
+    assert.equal(await p.evaluate(() => KingdomCore.render.mode + '|' + !!document.getElementById('world-gl')), 'webgl|true', 'default renderer is WebGL');
+    await ctx.close(); ok('default page: WebGL');
+    ({ ctx, p } = await open('?simWorker=0&renderer=canvas2d'));
+    assert.equal(await p.evaluate(() => KingdomCore.render.mode + '|' + !!document.getElementById('world-gl')), 'canvas2d|false', 'opt-out must give Canvas 2D');
+    await ctx.close(); ok('?renderer=canvas2d: Canvas 2D, no WebGL canvas');
     ({ ctx, p } = await open('?simWorker=0&renderer=webgl'));
     let st = await frameStats(p);
     assert.equal(st.mode, 'webgl', 'WebGL mode: ' + st.reason); assert.equal(st.status.version, 2);

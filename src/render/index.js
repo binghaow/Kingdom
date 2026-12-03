@@ -1,5 +1,5 @@
 /* P6 renderer selection + the page-facing API (window.KingdomCore.render).
-   Mode: ?renderer=webgl | canvas2d, else the stored chat switch "显卡渲染" (localStorage 'kingdom-renderer' = 'webgl'),
+   Mode: ?renderer=webgl | canvas2d, else the stored chat switch "显卡渲染" (default WebGL; localStorage 'kingdom-renderer' = 'canvas2d' turns it off),
    else Canvas 2D (the default does not change during P6's first segment).
    attach(canvas) returns the context expansion.js draws with: the real 2D context (Canvas 2D mode, zero overhead) or the
    sprite shim (WebGL mode, src/render/webgl.js). A WebGL start failure, context loss without restore or a GL error keeps
@@ -12,7 +12,7 @@ export const LOD_ZOOM = 0.72; // below this camera zoom ordinary units are drawn
 
 export function rendererPreference(q, stored) {
   if (q === 'webgl' || q === 'canvas2d') return q;
-  return stored === 'webgl' ? 'webgl' : 'canvas2d';
+  return stored === 'canvas2d' ? 'canvas2d' : 'webgl';
 }
 
 export function createRender(root, query) {
