@@ -84,6 +84,33 @@ function parseFilter(s, cache) {
   return f;
 }
 
+/* Ear clipping for a simple polygon given as device-space points (closing point optional); emits triangles via out(a,b,c).
+   Falls back to a fan when no ear is found (self-intersecting input). */
+function earClip(pts, out) {
+  let n = pts.length;
+  if (n > 3 && pts[0][0] === pts[n - 1][0] && pts[0][1] === pts[n - 1][1]) n--;
+  if (n < 3) return;
+  let area = 0; for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
+  if (Math.abs(area) < 1e-6) return;
+  const sgn = area > 0 ? 1 : -1, idx = []; for (let i = 0; i < n; i++) idx.push(i);
+  const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const inside = (p, a, b, c) => cross(a, b, p) * sgn >= 0 && cross(b, c, p) * sgn >= 0 && cross(c, a, p) * sgn >= 0;
+  let guard = n * n + 10;
+  while (idx.length > 3 && guard-- > 0) {
+    let cut = false;
+    for (let k = 0; k < idx.length; k++) {
+      const ia = idx[(k + idx.length - 1) % idx.length], ib = idx[k], ic = idx[(k + 1) % idx.length], a = pts[ia], b = pts[ib], c = pts[ic];
+      if (cross(a, b, c) * sgn <= 0) continue;
+      let ok = true;
+      for (const j of idx) if (j !== ia && j !== ib && j !== ic && inside(pts[j], a, b, c)) { ok = false; break; }
+      if (!ok) continue;
+      out(a, b, c); idx.splice(k, 1); cut = true; break;
+    }
+    if (!cut) break;
+  }
+  for (let k = 1; k + 1 < idx.length; k++) out(pts[idx[0]], pts[idx[k]], pts[idx[k + 1]]);
+}
+
 /* The GL side: atlas pages, standalone textures, the batch and the context-loss state machine. */
 export function createSpriteRenderer(root, overlay, opts = {}) {
   const doc = root.document;
@@ -103,12 +130,12 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
     standaloneBytes: opts.standaloneBytes ?? (lowMem ? 40 : touch ? 72 : 160) * 1048576,
   };
   const status = { mode: 'webgl', version, reason: null, losses: 0, lost: false };
-  const stats = { forwardedBy: {}, frames: 0, drawCalls: 0, quads: 0, forwarded: 0, uploads: 0, uploadBytes: 0, pageEvictions: 0, standaloneEvictions: 0, lastFrame: null };
+  const stats = { forwardedBy: {}, replays: 0, frames: 0, drawCalls: 0, quads: 0, forwarded: 0, uploads: 0, uploadBytes: 0, pageEvictions: 0, standaloneEvictions: 0, lastFrame: null };
   let prog, vbo, ibo, loc, pages = [], standalone = new Map(), cells = new WeakMap(), dead = false;
   let verts = new Float32Array(MAXQ * 4 * FLOATS), nq = 0, slots = [], blendAdd = false, frame = 0, pageSize = PAGE, maxTex = 4096;
   let frameDraws = 0, frameQuads = 0, frameForwarded = 0, restoreTimer = null;
   const scratch = doc.createElement('canvas'); scratch.width = scratch.height = 1;
-  const sg = scratch.getContext('2d');
+  const sg = scratch.getContext('2d', { willReadFrequently: true }); // CPU-backed: uploading it never forces a GPU read-back
 
   function compile(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error('shader: ' + gl.getShaderInfoLog(s)); return s; }
   function init() {
@@ -130,6 +157,7 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
     gl.enableVertexAttribArray(loc.fx); gl.vertexAttribPointer(loc.fx, 2, gl.FLOAT, false, S, 36);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); blendAdd = false;
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    for (const p of pages) p.gen = -1; for (const e of standalone.values()) for (const t of e.tiles) t.page.gen = -1; // records that point at old textures are void
     pages = []; standalone = new Map(); cells = new WeakMap(); slots = []; nq = 0;
     newPage(); // page 0 also holds the white texel and the soft disc
     const p0 = pages[0];
@@ -202,7 +230,7 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
       if (x === 0 && y === 0 && w === W && h === H) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
       else { scratch.width = w; scratch.height = h; sg.drawImage(img, x, y, w, h, 0, 0, w, h); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scratch); }
       stats.uploads++; stats.uploadBytes += w * h * 4;
-      tiles.push({ tex, x, y, w, h, page: { tex, used: frame, w, h } });
+      tiles.push({ tex, x, y, w, h, page: { tex, used: frame, w, h, gen: 0 } });
     }
     scratch.width = scratch.height = 1; slots.length = 0;
     e = { tiles, ver, W, H, used: frame, at: frame, bytes: W * H * 4 };
@@ -211,7 +239,7 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
     if (total > budget.standaloneBytes) for (const [k, v] of [...standalone].sort((a, b) => a[1].used - b[1].used)) { if (total <= budget.standaloneBytes || v === e) break; total -= v.bytes; dropStandalone(k, v); stats.standaloneEvictions++; }
     return e;
   }
-  function dropStandalone(k, e) { for (const t of e.tiles) gl.deleteTexture(t.tex); standalone.delete(k); slots.length = 0; }
+  function dropStandalone(k, e) { for (const t of e.tiles) { gl.deleteTexture(t.tex); t.page.gen = -1; } standalone.delete(k); slots.length = 0; }
 
   function slotOf(p) {
     let i = slots.indexOf(p);
@@ -230,9 +258,26 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
     f[o + 36] = x3; f[o + 37] = y3; f[o + 38] = u0; f[o + 39] = v1;
     for (let k = 0; k < 4; k++) { const j = o + k * FLOATS; f[j + 4] = s; f[j + 5] = r; f[j + 6] = g; f[j + 7] = b; f[j + 8] = a; f[j + 9] = br; f[j + 10] = sat; }
     nq++; frameQuads++;
+    if (rec) rec.push(p, p.gen, x0, y0, x1, y1, x2, y2, x3, y3, u0, v0, u1, v1, r, g, b, a, br, sat, add);
+  }
+  /* P6 segment 2: draw-list recording. While a record is open every quad is also kept as data (device-space corners,
+     texture page + generation, uv, colour); replay() re-emits it through an affine map (camera / position change)
+     without running the art code again. A record is void when one of its pages was evicted or rebuilt. */
+  let rec = null, recImpure = false;
+  const REC = 21;
+  function replayList(list, M) {
+    for (let i = 0; i < list.length; i += REC) if (list[i].gen !== list[i + 1]) return false;
+    const [A, B, C, D, E, F] = M;
+    for (let i = 0; i < list.length; i += REC) {
+      const x0 = list[i + 2], y0 = list[i + 3], x1 = list[i + 4], y1 = list[i + 5], x2 = list[i + 6], y2 = list[i + 7], x3 = list[i + 8], y3 = list[i + 9];
+      quad(list[i], A * x0 + C * y0 + E, B * x0 + D * y0 + F, A * x1 + C * y1 + E, B * x1 + D * y1 + F, A * x2 + C * y2 + E, B * x2 + D * y2 + F, A * x3 + C * y3 + E, B * x3 + D * y3 + F,
+        list[i + 10], list[i + 11], list[i + 12], list[i + 13], list[i + 14], list[i + 15], list[i + 16], list[i + 17], list[i + 18], list[i + 19], list[i + 20]);
+    }
+    return true;
   }
   function flush() {
     if (!nq || dead || status.lost) { nq = 0; return; }
+    if (opts.nullDraw) { frameDraws++; nq = 0; slots.length = 0; return; } // ?perf=1&glnull=1: measure the JS side alone (nothing is drawn)
     for (let i = 0; i < slots.length; i++) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, slots[i].tex); }
     gl.blendFunc(gl.ONE, blendAdd ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -285,7 +330,7 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
       stats.frames++; stats.drawCalls += frameDraws; stats.quads += frameQuads; stats.forwarded += frameForwarded;
       stats.lastFrame = { drawCalls: frameDraws, quads: frameQuads, forwarded: frameForwarded, pages: pages.length, standalone: standalone.size };
     },
-    forwarded(kind) { frameForwarded++; if (kind) stats.forwardedBy[kind] = (stats.forwardedBy[kind] || 0) + 1; },
+    forwarded(kind) { if (rec) recImpure = true; frameForwarded++; if (kind) stats.forwardedBy[kind] = (stats.forwardedBy[kind] || 0) + 1; },
     /* image quad: m = [a,b,c,d,e,f] device transform; dest rect in local units */
     image(img, sx, sy, sw, sh, dx, dy, dw, dh, m, alpha, br, sat, add) {
       const W = img.width, H = img.height;
@@ -311,6 +356,16 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
       const a = col[3] * alpha, p = pages[0], P = p.w;
       if (disc) corners(p, x0, y0, x1, y1, 4 / P, 0, 68 / P, 64 / P, m, col[0] * a, col[1] * a, col[2] * a, a, 1, 1, add);
       else corners(p, x0, y0, x1, y1, .5 / P, .5 / P, 1.5 / P, 1.5 / P, m, col[0] * a, col[1] * a, col[2] * a, a, 1, 1, add);
+    },
+    scratchContext() { return sg; },
+    beginRecord() { rec = []; recImpure = false; },
+    endRecord() { const r = { list: rec, impure: recImpure }; rec = null; recImpure = false; return r; },
+    get recording() { return !!rec; },
+    replay(list, M) { if (!list || !api.active) return false; stats.replays++; return replayList(list, M); },
+    /* a filled triangle in device pixels (polygon fills are ear-clipped into these) */
+    tri(a, b, c, col, alpha, add) {
+      const al = col[3] * alpha, P = pages[0].w;
+      quad(pages[0], a[0], a[1], b[0], b[1], c[0], c[1], c[0], c[1], .5 / P, .5 / P, 1.5 / P, 1.5 / P, col[0] * al, col[1] * al, col[2] * al, al, 1, 1, add);
     },
     /* a solid line segment in device pixels (stroke), width w */
     segment(p, q, w, col, alpha, add) {
@@ -458,6 +513,12 @@ export function createSpriteContext(real, R) {
         return;
       }
     }
+    // P6 segment 2: polygon paths (lines, curves, partial arcs, rects) are ear-clipped into triangles, one per subpath
+    if ((!a.length || a[0] === 'nonzero' || a[0] === 'evenodd') && on() && complex && !lines.bad && plain() && noFilter()) {
+      const b = blend(), c = parseColor(real.fillStyle, colors);
+      let pts = 0; for (const l of lines) pts += l.length;
+      if (b >= 0 && c && pts <= 96) { const al = real.globalAlpha; for (const l of lines) if (l.length >= 3) earClip(l, (p, q, r) => R.tri(p, q, r, c, al, b === 1)); return; } // big outlines (coasts, panels) stay on the 2D layer: ear clipping is O(n^2)
+    }
     if (on()) R.forwarded(a.length ? 'fill:path2d' : complex ? 'fill:path' : typeof real.fillStyle !== 'string' ? 'fill:gradient' : 'fill:other');
     real.fill(...a);
   };
@@ -474,7 +535,40 @@ export function createSpriteContext(real, R) {
     if (on()) R.forwarded(a.length ? 'stroke:path2d' : dashed ? 'stroke:dash' : typeof real.strokeStyle !== 'string' ? 'stroke:gradient' : 'stroke:other');
     real.stroke(...a);
   };
-  for (const k of ['fillText', 'strokeText', 'strokeRect', 'putImageData']) sh[k] = (...a) => { if (on()) R.forwarded(k); real[k](...a); };
+  /* P6 segment 2: text. Each distinct (font, colour, outline, shadow, size bucket, string) is painted once on the scratch
+     canvas into an atlas cell and drawn as a quad, in order with the sprites (labels are no longer forced on top). */
+  const textCells = { owner: {} }, metrics = new Map(); let textKeys = 0;
+  const text = (stroke, str, x, y, maxW) => {
+    if (maxW !== undefined || !on() || !plain() || !noFilter() || blend() !== 0) return false;
+    const style = stroke ? real.strokeStyle : real.fillStyle;
+    if (typeof style !== 'string') return false;
+    str = String(str); if (!str) return true;
+    const sb = Math.max(0.5, Math.min(4, Math.round(scaleOf() * 4) / 4)), font = real.font, lw = stroke ? real.lineWidth : 0;
+    const sc = real.shadowColor, sbl = real.shadowBlur, sx = real.shadowOffsetX, sy = real.shadowOffsetY, shadow = sbl > 0 || sx || sy ? sc + ',' + sbl + ',' + sx + ',' + sy : '';
+    const key = (stroke ? 's' : 'f') + '|' + font + '|' + style + '|' + lw + '|' + (stroke ? real.lineJoin : '') + '|' + shadow + '|' + sb + '|' + str;
+    const mk = font + '\n' + str; let met = metrics.get(mk);
+    if (!met) { const g0 = R.scratchContext(); g0.font = font; const mt = g0.measureText(str); met = [mt.fontBoundingBoxAscent ?? mt.actualBoundingBoxAscent ?? 10, mt.fontBoundingBoxDescent ?? mt.actualBoundingBoxDescent ?? 3, mt.width]; if (metrics.size > 4000) metrics.clear(); metrics.set(mk, met); }
+    const [asc, desc, wd] = met;
+    const pad = 2 + lw / 2 + (shadow ? sbl + Math.max(Math.abs(sx), Math.abs(sy)) : 0);
+    const W = Math.ceil((wd + pad * 2) * sb), H = Math.ceil((asc + desc + pad * 2) * sb);
+    if (W > 1024 || H > 512) return false;
+    if (++textKeys > 3000) { textCells.owner = {}; textKeys = 0; }
+    const c = R.impostor(textCells.owner, key, W, H, (g) => {
+      g.setTransform(sb, 0, 0, sb, 0, 0); g.font = font; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+      if (shadow) { g.shadowColor = sc; g.shadowBlur = sbl * sb; g.shadowOffsetX = sx * sb; g.shadowOffsetY = sy * sb; }
+      if (stroke) { g.strokeStyle = style; g.lineWidth = lw; g.lineJoin = real.lineJoin; g.miterLimit = real.miterLimit; g.strokeText(str, pad, pad + asc); }
+      else { g.fillStyle = style; g.fillText(str, pad, pad + asc); }
+    });
+    const al = real.textAlign, bl = real.textBaseline, rtl = real.direction === 'rtl';
+    const ax = al === 'center' ? -wd / 2 : al === 'right' || (al === 'end' && !rtl) || (al === 'start' && rtl) ? -wd : 0;
+    const by = bl === 'top' || bl === 'hanging' ? asc : bl === 'middle' ? (asc - desc) / 2 : bl === 'bottom' || bl === 'ideographic' ? -desc : 0;
+    R.cell(c, x + ax - pad, y + by - asc - pad, W / sb, H / sb, m, real.globalAlpha);
+    return true;
+  };
+  sh.fillText = (str, x, y, maxW) => { if (text(false, str, x, y, maxW)) return; if (on()) R.forwarded('fillText'); maxW === undefined ? real.fillText(str, x, y) : real.fillText(str, x, y, maxW); };
+  sh.strokeText = (str, x, y, maxW) => { if (text(true, str, x, y, maxW)) return; if (on()) R.forwarded('strokeText'); maxW === undefined ? real.strokeText(str, x, y) : real.strokeText(str, x, y, maxW); };
+  sh.strokeRect = (x, y, w, h) => { sh.beginPath(); sh.rect(x, y, w, h); sh.stroke(); };
+  sh.putImageData = (...a) => { if (on()) R.forwarded('putImageData'); real.putImageData(...a); };
   Object.defineProperty(sh, 'canvas', { get: () => real.canvas });
   sh.__sprite = true;
   sh.__matrix = () => m;

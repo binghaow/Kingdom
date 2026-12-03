@@ -145,6 +145,41 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     cache.set(s, f);
     return f;
   }
+  function earClip(pts, out) {
+    let n = pts.length;
+    if (n > 3 && pts[0][0] === pts[n - 1][0] && pts[0][1] === pts[n - 1][1]) n--;
+    if (n < 3) return;
+    let area = 0;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], q = pts[(i + 1) % n];
+      area += p[0] * q[1] - q[0] * p[1];
+    }
+    if (Math.abs(area) < 1e-6) return;
+    const sgn = area > 0 ? 1 : -1, idx = [];
+    for (let i = 0; i < n; i++) idx.push(i);
+    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const inside = (p, a, b, c) => cross(a, b, p) * sgn >= 0 && cross(b, c, p) * sgn >= 0 && cross(c, a, p) * sgn >= 0;
+    let guard = n * n + 10;
+    while (idx.length > 3 && guard-- > 0) {
+      let cut = false;
+      for (let k = 0; k < idx.length; k++) {
+        const ia = idx[(k + idx.length - 1) % idx.length], ib = idx[k], ic = idx[(k + 1) % idx.length], a = pts[ia], b = pts[ib], c = pts[ic];
+        if (cross(a, b, c) * sgn <= 0) continue;
+        let ok = true;
+        for (const j of idx) if (j !== ia && j !== ib && j !== ic && inside(pts[j], a, b, c)) {
+          ok = false;
+          break;
+        }
+        if (!ok) continue;
+        out(a, b, c);
+        idx.splice(k, 1);
+        cut = true;
+        break;
+      }
+      if (!cut) break;
+    }
+    for (let k = 1; k + 1 < idx.length; k++) out(pts[idx[0]], pts[idx[k]], pts[idx[k + 1]]);
+  }
   function createSpriteRenderer(root2, overlay, opts = {}) {
     const doc = root2.document;
     const glCanvas = doc.createElement("canvas");
@@ -167,13 +202,13 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       standaloneBytes: opts.standaloneBytes ?? (lowMem ? 40 : touch ? 72 : 160) * 1048576
     };
     const status = { mode: "webgl", version, reason: null, losses: 0, lost: false };
-    const stats = { forwardedBy: {}, frames: 0, drawCalls: 0, quads: 0, forwarded: 0, uploads: 0, uploadBytes: 0, pageEvictions: 0, standaloneEvictions: 0, lastFrame: null };
+    const stats = { forwardedBy: {}, replays: 0, frames: 0, drawCalls: 0, quads: 0, forwarded: 0, uploads: 0, uploadBytes: 0, pageEvictions: 0, standaloneEvictions: 0, lastFrame: null };
     let prog, vbo, ibo, loc, pages = [], standalone = /* @__PURE__ */ new Map(), cells = /* @__PURE__ */ new WeakMap(), dead = false;
     let verts = new Float32Array(MAXQ * 4 * FLOATS), nq = 0, slots = [], blendAdd = false, frame = 0, pageSize = PAGE, maxTex = 4096;
     let frameDraws = 0, frameQuads = 0, frameForwarded = 0, restoreTimer = null;
     const scratch = doc.createElement("canvas");
     scratch.width = scratch.height = 1;
-    const sg = scratch.getContext("2d");
+    const sg = scratch.getContext("2d", { willReadFrequently: true });
     function compile(type, src) {
       const s = gl.createShader(type);
       gl.shaderSource(s, src);
@@ -225,6 +260,8 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       blendAdd = false;
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      for (const p of pages) p.gen = -1;
+      for (const e of standalone.values()) for (const t of e.tiles) t.page.gen = -1;
       pages = [];
       standalone = /* @__PURE__ */ new Map();
       cells = /* @__PURE__ */ new WeakMap();
@@ -363,7 +400,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         }
         stats.uploads++;
         stats.uploadBytes += w * h * 4;
-        tiles.push({ tex, x, y, w, h, page: { tex, used: frame, w, h } });
+        tiles.push({ tex, x, y, w, h, page: { tex, used: frame, w, h, gen: 0 } });
       }
       scratch.width = scratch.height = 1;
       slots.length = 0;
@@ -380,7 +417,10 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       return e;
     }
     function dropStandalone(k, e) {
-      for (const t of e.tiles) gl.deleteTexture(t.tex);
+      for (const t of e.tiles) {
+        gl.deleteTexture(t.tex);
+        t.page.gen = -1;
+      }
       standalone.delete(k);
       slots.length = 0;
     }
@@ -429,10 +469,49 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       }
       nq++;
       frameQuads++;
+      if (rec) rec.push(p, p.gen, x0, y0, x1, y1, x2, y2, x3, y3, u0, v0, u1, v1, r, g, b, a, br, sat, add);
+    }
+    let rec = null, recImpure = false;
+    const REC = 21;
+    function replayList(list2, M) {
+      for (let i = 0; i < list2.length; i += REC) if (list2[i].gen !== list2[i + 1]) return false;
+      const [A, B, C, D, E, F] = M;
+      for (let i = 0; i < list2.length; i += REC) {
+        const x0 = list2[i + 2], y0 = list2[i + 3], x1 = list2[i + 4], y1 = list2[i + 5], x2 = list2[i + 6], y2 = list2[i + 7], x3 = list2[i + 8], y3 = list2[i + 9];
+        quad(
+          list2[i],
+          A * x0 + C * y0 + E,
+          B * x0 + D * y0 + F,
+          A * x1 + C * y1 + E,
+          B * x1 + D * y1 + F,
+          A * x2 + C * y2 + E,
+          B * x2 + D * y2 + F,
+          A * x3 + C * y3 + E,
+          B * x3 + D * y3 + F,
+          list2[i + 10],
+          list2[i + 11],
+          list2[i + 12],
+          list2[i + 13],
+          list2[i + 14],
+          list2[i + 15],
+          list2[i + 16],
+          list2[i + 17],
+          list2[i + 18],
+          list2[i + 19],
+          list2[i + 20]
+        );
+      }
+      return true;
     }
     function flush() {
       if (!nq || dead || status.lost) {
         nq = 0;
+        return;
+      }
+      if (opts.nullDraw) {
+        frameDraws++;
+        nq = 0;
+        slots.length = 0;
         return;
       }
       for (let i = 0; i < slots.length; i++) {
@@ -557,6 +636,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         stats.lastFrame = { drawCalls: frameDraws, quads: frameQuads, forwarded: frameForwarded, pages: pages.length, standalone: standalone.size };
       },
       forwarded(kind) {
+        if (rec) recImpure = true;
         frameForwarded++;
         if (kind) stats.forwardedBy[kind] = (stats.forwardedBy[kind] || 0) + 1;
       },
@@ -585,6 +665,32 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         const a = col[3] * alpha, p = pages[0], P = p.w;
         if (disc) corners(p, x0, y0, x1, y1, 4 / P, 0, 68 / P, 64 / P, m, col[0] * a, col[1] * a, col[2] * a, a, 1, 1, add);
         else corners(p, x0, y0, x1, y1, 0.5 / P, 0.5 / P, 1.5 / P, 1.5 / P, m, col[0] * a, col[1] * a, col[2] * a, a, 1, 1, add);
+      },
+      scratchContext() {
+        return sg;
+      },
+      beginRecord() {
+        rec = [];
+        recImpure = false;
+      },
+      endRecord() {
+        const r = { list: rec, impure: recImpure };
+        rec = null;
+        recImpure = false;
+        return r;
+      },
+      get recording() {
+        return !!rec;
+      },
+      replay(list2, M) {
+        if (!list2 || !api.active) return false;
+        stats.replays++;
+        return replayList(list2, M);
+      },
+      /* a filled triangle in device pixels (polygon fills are ear-clipped into these) */
+      tri(a, b, c, col, alpha, add) {
+        const al = col[3] * alpha, P = pages[0].w;
+        quad(pages[0], a[0], a[1], b[0], b[1], c[0], c[1], c[0], c[1], 0.5 / P, 0.5 / P, 1.5 / P, 1.5 / P, col[0] * al, col[1] * al, col[2] * al, al, 1, 1, add);
       },
       /* a solid line segment in device pixels (stroke), width w */
       segment(p, q, w, col, alpha, add) {
@@ -911,6 +1017,16 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
           return;
         }
       }
+      if ((!a.length || a[0] === "nonzero" || a[0] === "evenodd") && on() && complex && !lines.bad && plain() && noFilter()) {
+        const b = blend(), c = parseColor(real.fillStyle, colors);
+        let pts = 0;
+        for (const l of lines) pts += l.length;
+        if (b >= 0 && c && pts <= 96) {
+          const al = real.globalAlpha;
+          for (const l of lines) if (l.length >= 3) earClip(l, (p, q, r) => R.tri(p, q, r, c, al, b === 1));
+          return;
+        }
+      }
       if (on()) R.forwarded(a.length ? "fill:path2d" : complex ? "fill:path" : typeof real.fillStyle !== "string" ? "fill:gradient" : "fill:other");
       real.fill(...a);
     };
@@ -934,9 +1050,81 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       if (on()) R.forwarded(a.length ? "stroke:path2d" : dashed ? "stroke:dash" : typeof real.strokeStyle !== "string" ? "stroke:gradient" : "stroke:other");
       real.stroke(...a);
     };
-    for (const k of ["fillText", "strokeText", "strokeRect", "putImageData"]) sh[k] = (...a) => {
-      if (on()) R.forwarded(k);
-      real[k](...a);
+    const textCells = { owner: {} }, metrics = /* @__PURE__ */ new Map();
+    let textKeys = 0;
+    const text = (stroke, str, x, y, maxW) => {
+      if (maxW !== void 0 || !on() || !plain() || !noFilter() || blend() !== 0) return false;
+      const style = stroke ? real.strokeStyle : real.fillStyle;
+      if (typeof style !== "string") return false;
+      str = String(str);
+      if (!str) return true;
+      const sb = Math.max(0.5, Math.min(4, Math.round(scaleOf() * 4) / 4)), font = real.font, lw = stroke ? real.lineWidth : 0;
+      const sc = real.shadowColor, sbl = real.shadowBlur, sx = real.shadowOffsetX, sy = real.shadowOffsetY, shadow = sbl > 0 || sx || sy ? sc + "," + sbl + "," + sx + "," + sy : "";
+      const key = (stroke ? "s" : "f") + "|" + font + "|" + style + "|" + lw + "|" + (stroke ? real.lineJoin : "") + "|" + shadow + "|" + sb + "|" + str;
+      const mk = font + "\n" + str;
+      let met = metrics.get(mk);
+      if (!met) {
+        const g0 = R.scratchContext();
+        g0.font = font;
+        const mt = g0.measureText(str);
+        met = [mt.fontBoundingBoxAscent ?? mt.actualBoundingBoxAscent ?? 10, mt.fontBoundingBoxDescent ?? mt.actualBoundingBoxDescent ?? 3, mt.width];
+        if (metrics.size > 4e3) metrics.clear();
+        metrics.set(mk, met);
+      }
+      const [asc, desc, wd] = met;
+      const pad = 2 + lw / 2 + (shadow ? sbl + Math.max(Math.abs(sx), Math.abs(sy)) : 0);
+      const W = Math.ceil((wd + pad * 2) * sb), H = Math.ceil((asc + desc + pad * 2) * sb);
+      if (W > 1024 || H > 512) return false;
+      if (++textKeys > 3e3) {
+        textCells.owner = {};
+        textKeys = 0;
+      }
+      const c = R.impostor(textCells.owner, key, W, H, (g) => {
+        g.setTransform(sb, 0, 0, sb, 0, 0);
+        g.font = font;
+        g.textAlign = "left";
+        g.textBaseline = "alphabetic";
+        if (shadow) {
+          g.shadowColor = sc;
+          g.shadowBlur = sbl * sb;
+          g.shadowOffsetX = sx * sb;
+          g.shadowOffsetY = sy * sb;
+        }
+        if (stroke) {
+          g.strokeStyle = style;
+          g.lineWidth = lw;
+          g.lineJoin = real.lineJoin;
+          g.miterLimit = real.miterLimit;
+          g.strokeText(str, pad, pad + asc);
+        } else {
+          g.fillStyle = style;
+          g.fillText(str, pad, pad + asc);
+        }
+      });
+      const al = real.textAlign, bl = real.textBaseline, rtl = real.direction === "rtl";
+      const ax = al === "center" ? -wd / 2 : al === "right" || al === "end" && !rtl || al === "start" && rtl ? -wd : 0;
+      const by = bl === "top" || bl === "hanging" ? asc : bl === "middle" ? (asc - desc) / 2 : bl === "bottom" || bl === "ideographic" ? -desc : 0;
+      R.cell(c, x + ax - pad, y + by - asc - pad, W / sb, H / sb, m, real.globalAlpha);
+      return true;
+    };
+    sh.fillText = (str, x, y, maxW) => {
+      if (text(false, str, x, y, maxW)) return;
+      if (on()) R.forwarded("fillText");
+      maxW === void 0 ? real.fillText(str, x, y) : real.fillText(str, x, y, maxW);
+    };
+    sh.strokeText = (str, x, y, maxW) => {
+      if (text(true, str, x, y, maxW)) return;
+      if (on()) R.forwarded("strokeText");
+      maxW === void 0 ? real.strokeText(str, x, y) : real.strokeText(str, x, y, maxW);
+    };
+    sh.strokeRect = (x, y, w, h) => {
+      sh.beginPath();
+      sh.rect(x, y, w, h);
+      sh.stroke();
+    };
+    sh.putImageData = (...a) => {
+      if (on()) R.forwarded("putImageData");
+      real.putImageData(...a);
     };
     Object.defineProperty(sh, "canvas", { get: () => real.canvas });
     sh.__sprite = true;
@@ -977,7 +1165,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         real = canvas.getContext("2d");
         if (wanted !== "webgl") return ctx = real;
         try {
-          R = createSpriteRenderer(root2, canvas, { webgl1: query2.get("webgl") === "1", preserve: query2.has("renderShots"), onFallback: (r) => {
+          R = createSpriteRenderer(root2, canvas, { webgl1: query2.get("webgl") === "1", preserve: query2.has("renderShots"), nullDraw: query2.has("perf") && query2.get("glnull") === "1", onFallback: (r) => {
             reason = r;
             try {
               root2.console?.warn?.("renderer fallback to Canvas 2D:", r);
@@ -1039,6 +1227,41 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
           return false;
         }
       },
+      /* P6 segment 2: data-driven entity drawing. The first time an entity (or a whole pass) is drawn with a given visual
+         key, the quads the art chain emits are recorded as data; while the key is unchanged and the record is younger than
+         maxAgeMs, the record is replayed (moved with the camera and the entity's interpolated position) and the ~25-layer
+         art chain is not run at all. Records containing anything the GPU path cannot draw are not kept. */
+      cached(id, key, x, y, maxAgeMs, draw) {
+        if (!R || !R.active || R.recording || !ctx.__matrix) return draw();
+        const C = ctx.__matrix(), now = root2.performance.now(), al = real.globalAlpha, r = recs.get(id);
+        if (r && r.key === key && r.alpha === al && now - r.at < maxAgeMs) {
+          const [a, b, c, d, e, f] = r.inv, tx2 = x - r.x, ty = y - r.y, i4 = e + tx2, i5 = f + ty;
+          const M = [C[0] * a + C[2] * b, C[1] * a + C[3] * b, C[0] * c + C[2] * d, C[1] * c + C[3] * d, C[0] * i4 + C[2] * i5 + C[4], C[1] * i4 + C[3] * i5 + C[5]];
+          if (R.replay(r.list, M)) {
+            cache.hits++;
+            return;
+          }
+        }
+        R.beginRecord();
+        try {
+          draw();
+        } finally {
+          const o = R.endRecord(), det = C[0] * C[3] - C[1] * C[2];
+          if (!o.impure && o.list.length && Math.abs(det) > 1e-9) recs.set(id, { key, alpha: al, at: now, x, y, list: o.list, inv: [C[3] / det, -C[1] / det, -C[2] / det, C[0] / det, (C[2] * C[5] - C[3] * C[4]) / det, (C[1] * C[4] - C[0] * C[5]) / det] });
+          else {
+            recs.delete(id);
+            if (o.impure) cache.impure++;
+          }
+          cache.misses++;
+          if (++cache.sinceSweep > 4e3) {
+            cache.sinceSweep = 0;
+            for (const [k, v] of recs) if (now - v.at > 5e3) recs.delete(k);
+          }
+        }
+      },
+      cacheStats() {
+        return { ...cache, records: recs.size };
+      },
       memory() {
         return R ? R.memory() : null;
       },
@@ -1046,7 +1269,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         return R ? { ...R.stats, status: { ...R.status }, memory: R.memory() } : { status: { mode: "canvas2d", reason } };
       }
     };
-    const owners = /* @__PURE__ */ new Map();
+    const owners = /* @__PURE__ */ new Map(), recs = /* @__PURE__ */ new Map(), cache = { hits: 0, misses: 0, impure: 0, sinceSweep: 0 };
     let artStamp = -1, artAt = 0, artSeq = 0;
     function artEpoch(A) {
       const n = (A.attackStatus?.()?.loaded?.length | 0) + (A.loaded ? 1 : 0);

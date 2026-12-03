@@ -29,7 +29,7 @@ export function createRender(root, query) {
       real = canvas.getContext('2d');
       if (wanted !== 'webgl') return (ctx = real);
       try {
-        R = createSpriteRenderer(root, canvas, { webgl1: query.get('webgl') === '1', preserve: query.has('renderShots'), onFallback: (r) => { reason = r; try { root.console?.warn?.('renderer fallback to Canvas 2D:', r); } catch { /* ignore */ } } });
+        R = createSpriteRenderer(root, canvas, { webgl1: query.get('webgl') === '1', preserve: query.has('renderShots'), nullDraw: query.has('perf') && query.get('glnull') === '1', onFallback: (r) => { reason = r; try { root.console?.warn?.('renderer fallback to Canvas 2D:', r); } catch { /* ignore */ } } });
         return (ctx = createSpriteContext(real, R));
       } catch (e) {
         try { R?.destroy(); } catch { /* ignore */ }
@@ -66,10 +66,32 @@ export function createRender(root, query) {
         return true;
       } catch (e) { return false; }
     },
+    /* P6 segment 2: data-driven entity drawing. The first time an entity (or a whole pass) is drawn with a given visual
+       key, the quads the art chain emits are recorded as data; while the key is unchanged and the record is younger than
+       maxAgeMs, the record is replayed (moved with the camera and the entity's interpolated position) and the ~25-layer
+       art chain is not run at all. Records containing anything the GPU path cannot draw are not kept. */
+    cached(id, key, x, y, maxAgeMs, draw) {
+      if (!R || !R.active || R.recording || !ctx.__matrix) return draw();
+      const C = ctx.__matrix(), now = root.performance.now(), al = real.globalAlpha, r = recs.get(id);
+      if (r && r.key === key && r.alpha === al && now - r.at < maxAgeMs) {
+        const [a, b, c, d, e, f] = r.inv, tx = x - r.x, ty = y - r.y, i4 = e + tx, i5 = f + ty;
+        const M = [C[0] * a + C[2] * b, C[1] * a + C[3] * b, C[0] * c + C[2] * d, C[1] * c + C[3] * d, C[0] * i4 + C[2] * i5 + C[4], C[1] * i4 + C[3] * i5 + C[5]];
+        if (R.replay(r.list, M)) { cache.hits++; return; }
+      }
+      R.beginRecord();
+      try { draw(); } finally {
+        const o = R.endRecord(), det = C[0] * C[3] - C[1] * C[2];
+        if (!o.impure && o.list.length && Math.abs(det) > 1e-9) recs.set(id, { key, alpha: al, at: now, x, y, list: o.list, inv: [C[3] / det, -C[1] / det, -C[2] / det, C[0] / det, (C[2] * C[5] - C[3] * C[4]) / det, (C[1] * C[4] - C[0] * C[5]) / det] });
+        else { recs.delete(id); if (o.impure) cache.impure++; }
+        cache.misses++;
+        if (++cache.sinceSweep > 4000) { cache.sinceSweep = 0; for (const [k, v] of recs) if (now - v.at > 5000) recs.delete(k); }
+      }
+    },
+    cacheStats() { return { ...cache, records: recs.size }; },
     memory() { return R ? R.memory() : null; },
     stats() { return R ? { ...R.stats, status: { ...R.status }, memory: R.memory() } : { status: { mode: 'canvas2d', reason } }; },
   };
-  const owners = new Map();
+  const owners = new Map(), recs = new Map(), cache = { hits: 0, misses: 0, impure: 0, sinceSweep: 0 };
   let artStamp = -1, artAt = 0, artSeq = 0;
   function artEpoch(A) {
     const n = (A.attackStatus?.()?.loaded?.length | 0) + (A.loaded ? 1 : 0);
