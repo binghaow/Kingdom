@@ -43,6 +43,9 @@ const ok = (m) => console.log('  ok ' + m);
     assert(st.quads > 20 && st.drawCalls >= 1 && st.drawCalls < 40, 'batched: ' + JSON.stringify(st));
     assert(await variety(p) > 50, 'battlefield looks blank in WebGL mode');
     ok(`WebGL 2: ${st.drawCalls.toFixed(1)} draw calls, ${st.quads.toFixed(0)} quads, ${st.forwarded.toFixed(0)} forwarded per frame; ${st.memory.pages} atlas pages, ${st.memory.standalone} standalone textures`);
+    const cs = await p.evaluate(() => KingdomCore.render.cacheStats());
+    assert(cs.hits > 0 && cs.records > 10, 'record/replay cache unused: ' + JSON.stringify(cs));
+    ok(`record/replay: ${cs.records} records, ${cs.hits} replays / ${cs.misses} recordings so far`);
     // 4. far zoom impostors
     await p.evaluate(() => { window.__api.zoom(0.55); });
     await p.waitForTimeout(600);
