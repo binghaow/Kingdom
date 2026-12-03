@@ -1,0 +1,43 @@
+{
+ "scene": "far",
+ "zoom": 0.6,
+ "diff": {
+  "pixels": 490000,
+  "over48": 40278,
+  "over48Pct": 8.22,
+  "meanAbs": 12.45
+ },
+ "samePositions": true,
+ "canvas2d": {
+  "mode": "canvas2d",
+  "reason": null,
+  "stats": null,
+  "camera": {
+   "x": 1865.12,
+   "y": 2390.4000000000005,
+   "z": 0.6
+  },
+  "units": 225,
+  "time": 3.899999999999994
+ },
+ "webgl": {
+  "mode": "webgl",
+  "reason": null,
+  "stats": {
+   "drawCalls": 2,
+   "quads": 1151,
+   "forwarded": 12,
+   "pages": 8,
+   "standalone": 1
+  },
+  "camera": {
+   "x": 1865.12,
+   "y": 2390.4000000000005,
+   "z": 0.6
+  },
+  "units": 225,
+  "time": 3.899999999999994
+ },
+ "positions": 20,
+ "errors": []
+}

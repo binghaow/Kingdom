@@ -1013,14 +1013,19 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       impostor(A, u, time) {
         if (!R || !R.active) return false;
         const F = root2.KingdomDirection, dir = F?.resolve?.(u) || (u.facing < 0 ? "left" : "right");
-        const key = u.kind + "|" + u.team + "|" + dir + "|" + (u.cargo ? u.cargo.resource || u.cargo.type || 1 : "") + "|" + (u.embarkedOn ? 1 : 0);
+        const key = u.kind + "|" + u.team + "|" + dir + "|" + (u.cargo ? u.cargo.resource || u.cargo.type || 1 : "") + "|" + (u.embarkedOn ? 1 : 0) + "|" + artEpoch(A);
         const owner = impostorOwner(u.kind);
         const S = 0.75, W = 160, H = 160, AX = 80, AY = 128;
         try {
           const c = R.impostor(owner, key, W, H, (g) => {
-            g.setTransform(S, 0, 0, S, AX, AY);
-            const ghost = { ...u, x: 0, y: 0, path: null, combatTarget: null, cool: 0, attackStart: void 0, working: false, hurtAt: void 0 };
-            A.unit(g, ghost, time, false);
+            g.setTransform(S, 0, 0, S, AX - u.x * S, AY - u.y * S);
+            const flash = u.flash;
+            u.flash = 0;
+            try {
+              A.unit(g, u, time, false);
+            } finally {
+              u.flash = flash;
+            }
             g.setTransform(1, 0, 0, 1, 0, 0);
           });
           ctx.save();
@@ -1042,6 +1047,16 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       }
     };
     const owners = /* @__PURE__ */ new Map();
+    let artStamp = -1, artAt = 0, artSeq = 0;
+    function artEpoch(A) {
+      const n = (A.attackStatus?.()?.loaded?.length | 0) + (A.loaded ? 1 : 0);
+      if (n !== artStamp || R.frame - artAt > 120) {
+        artStamp = n;
+        artAt = R.frame;
+        artSeq++;
+      }
+      return artSeq;
+    }
     function impostorOwner(kind) {
       let o = owners.get(kind);
       if (!o) {

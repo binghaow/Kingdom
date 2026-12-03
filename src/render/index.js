@@ -47,14 +47,15 @@ export function createRender(root, query) {
     impostor(A, u, time) {
       if (!R || !R.active) return false;
       const F = root.KingdomDirection, dir = (F?.resolve?.(u)) || (u.facing < 0 ? 'left' : 'right');
-      const key = u.kind + '|' + u.team + '|' + dir + '|' + (u.cargo ? (u.cargo.resource || u.cargo.type || 1) : '') + '|' + (u.embarkedOn ? 1 : 0);
+      const key = u.kind + '|' + u.team + '|' + dir + '|' + (u.cargo ? (u.cargo.resource || u.cargo.type || 1) : '') + '|' + (u.embarkedOn ? 1 : 0) + '|' + artEpoch(A); // re-made when more art finished decoding (attack/direction atlases load per unit type) and every ~2 s
       const owner = impostorOwner(u.kind);
       const S = 0.75, W = 160, H = 160, AX = 80, AY = 128; // picture scale and the ground anchor inside the cell
       try {
         const c = R.impostor(owner, key, W, H, (g) => {
-          g.setTransform(S, 0, 0, S, AX, AY);
-          const ghost = { ...u, x: 0, y: 0, path: null, combatTarget: null, cool: 0, attackStart: undefined, working: false, hurtAt: undefined };
-          A.unit(g, ghost, time, false);
+          // the unit object itself (art wrappers key caches and poses on it), placed by the transform; no hit flash baked in
+          g.setTransform(S, 0, 0, S, AX - u.x * S, AY - u.y * S);
+          const flash = u.flash; u.flash = 0;
+          try { A.unit(g, u, time, false); } finally { u.flash = flash; }
           g.setTransform(1, 0, 0, 1, 0, 0);
         });
         ctx.save(); ctx.translate(u.x, u.y);
@@ -69,6 +70,12 @@ export function createRender(root, query) {
     stats() { return R ? { ...R.stats, status: { ...R.status }, memory: R.memory() } : { status: { mode: 'canvas2d', reason } }; },
   };
   const owners = new Map();
+  let artStamp = -1, artAt = 0, artSeq = 0;
+  function artEpoch(A) {
+    const n = (A.attackStatus?.()?.loaded?.length | 0) + (A.loaded ? 1 : 0);
+    if (n !== artStamp || R.frame - artAt > 120) { artStamp = n; artAt = R.frame; artSeq++; }
+    return artSeq;
+  }
   function impostorOwner(kind) { let o = owners.get(kind); if (!o) { o = { kind }; owners.set(kind, o); } return o; }
   return api;
 }
