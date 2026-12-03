@@ -56,6 +56,8 @@ P5 第一阶段（2026-11-29，`codex/p5-review-main-a9b8721`，见 `docs/p5/pro
 
 P6-A（2026-12-02，`feature/p6-render` `40544c2`，见 `docs/p6/progress.md` A 节）：**单机和新联机（锁步）默认在 Web Worker 里模拟**；`?simWorker=0` 或聊天“多线程”可关。联机 Worker 运行中出错或开局校验值不同，同一对象改由主线程按“刷新追帧”接手（以前是联机错误结束）。关页面/切后台时同步写入 Worker 最近一次（≤ 2 秒前）的存档，最坏丢约 2 秒（以前 8 秒）。完整 release-check 123 PASS / 1 WARN / 0 FAIL，后期节门槛改取默认 Worker 页面（headless 2 核：帧间隔 p50/p95 66.8/100.1 ms，HUD update 6.5 → 0.3 ms）；联机冒烟（2 人 + 电脑，默认 Worker）105 个校验值一致。**真机未测**。
 
+P6-B 第一段（2026-12-02，`feature/p6-render` `1db12ad`，见 `docs/p6/progress.md` B 节、`docs/p6/render-inventory.md`）：渲染通道注册表（五层、16 个通道，冻结现有包装）；原生 WebGL 精灵渲染器 `?renderer=webgl` 或聊天“显卡渲染”（**默认仍是 Canvas 2D**）：drawImage、椭圆、纯色矩形、描边批量成四边形，地形切块纹理，图集预算（电脑 128 MB / 触屏 64 MB）+ LRU，上下文丢失退回 2D 不白屏，远景单位替身。headless 每帧绘制调用 400–650 → 38–96；但 SwiftShader 无 GPU，帧时间反而更长（后期 66.7 → 266.7 ms），**是否达到 60/30 帧需真机测**。
+
 ## 3. 目标架构
 
 ```
