@@ -22,8 +22,10 @@ async function run({quick=false}={}){const reps=quick?2:3,steps=quick?400:600,ru
   try{if(browser&&!browser.skipped){const {run:render}=require(path.join(ROOT,'scripts/perf/late-render.cjs')),rows=[];for(let i=0;i<(quick?1:2);i++)rows.push(await render({secs:quick?8:10,worker:false}));
       main={...pack(rows),path:'main'}}}
   catch(e){main={skipped:String(e.message||e).slice(0,300)}}
-  /* P6 (INFO): the default page with ?renderer=webgl on SwiftShader (software WebGL): draw calls instead of drawImage */
-  let webgl;try{if(browser&&!browser.skipped){const {run:render}=require(path.join(ROOT,'scripts/perf/late-render.cjs')),rows=[];for(let i=0;i<(quick?1:2);i++)rows.push(await render({secs:quick?8:10,worker:true,renderer:'webgl'}));
+  /* P6 (INFO): the default page with ?renderer=webgl and glnull=1 (?perf=1 only): the WebGL path's JS cost without any
+     rasterising. With SwiftShader the 1920x1080 late scene runs at 2-4 fps and the scene setup can time out; the render
+     section keeps the real SwiftShader numbers. */
+  let webgl;try{if(browser&&!browser.skipped){const {run:render}=require(path.join(ROOT,'scripts/perf/late-render.cjs')),rows=[];for(let i=0;i<(quick?1:2);i++)rows.push(await render({secs:quick?8:10,worker:true,renderer:'webgl&glnull=1'}));
       webgl={...pack(rows),path:'worker',renderer:'webgl',gl:rows.at(-1).gl,fallback:rows.map(r=>r.fallback).find(Boolean)||null}}}
   catch(e){webgl={skipped:String(e.message||e).slice(0,300)}}
   return {sim,browser,main,webgl}}
