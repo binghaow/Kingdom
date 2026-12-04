@@ -462,7 +462,7 @@ export function createSpriteContext(real, R) {
     else { m = [a, b, c, d, e, f]; real.setTransform(a, b, c, d, e, f); }
   };
   sh.resetTransform = () => { m = [1, 0, 0, 1, 0, 0]; real.resetTransform(); };
-  sh.clip = (...a) => { clipDepth = stack.length; real.clip(...a); };
+  sh.clip = (...a) => { clipDepth = stack.length; if (!(a[0] && typeof a[0] === 'object')) flushRealPath(); real.clip(...a); };
   const plain = () => clipDepth < 0 && real.globalCompositeOperation !== 'copy';
   const noFilter = () => { const f = real.filter; return !f || f === 'none'; };
   const blend = () => { const g = real.globalCompositeOperation; return g === 'source-over' ? 0 : g === 'lighter' ? 1 : -1; };
@@ -535,15 +535,27 @@ export function createSpriteContext(real, R) {
   const dev = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
   const scaleOf = () => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
   const start = (p) => { cur = [p]; lines.push(cur); };
-  sh.beginPath = () => { path = []; lines = []; cur = null; complex = false; real.beginPath(); };
-  sh.moveTo = (x, y) => { start(dev(x, y)); real.moveTo(x, y); }; // a bare moveTo draws nothing: only what follows it can make the path complex
-  sh.lineTo = (x, y) => { const p = dev(x, y); if (cur) cur.push(p); else start(p); complex = true; real.lineTo(x, y); };
-  sh.closePath = () => { if (cur && cur.length > 1) { cur.closed = true; start(cur[0]); } real.closePath(); };
+  /* P6 segment 3: path calls reach the real 2D context only when a fill/stroke/clip is actually forwarded to it (rp holds
+     the calls with the transform they were made under); paths drawn on the GPU no longer cost a native path build too */
+  let rp = [], rpN = 0;
+  const RPS = 10;
+  const toReal = (k, a0, a1, a2, a3, a4, a5, a6, a7) => { if (!on()) { real[k](a0, a1, a2, a3, a4, a5, a6, a7); return; } const o = rpN * RPS; rp[o] = k; rp[o + 1] = m; rp[o + 2] = a0; rp[o + 3] = a1; rp[o + 4] = a2; rp[o + 5] = a3; rp[o + 6] = a4; rp[o + 7] = a5; rp[o + 8] = a6; rp[o + 9] = a7; rpN++; };
+  const flushRealPath = () => {
+    if (!rpN) return;
+    real.beginPath();
+    for (let i = 0; i < rpN; i++) { const o = i * RPS, om = rp[o + 1], k = rp[o]; real.setTransform(om[0], om[1], om[2], om[3], om[4], om[5]); if (k === 'closePath') real.closePath(); else if (k === 'moveTo' || k === 'lineTo') real[k](rp[o + 2], rp[o + 3]); else if (k === 'quadraticCurveTo' || k === 'rect') real[k](rp[o + 2], rp[o + 3], rp[o + 4], rp[o + 5]); else if (k === 'arc') real.arc(rp[o + 2], rp[o + 3], rp[o + 4], rp[o + 5], rp[o + 6], rp[o + 7]); else real[k](rp[o + 2], rp[o + 3], rp[o + 4], rp[o + 5], rp[o + 6], rp[o + 7], rp[o + 8], rp[o + 9]); }
+    real.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+    rpN = 0;
+  };
+  sh.beginPath = () => { path = []; lines = []; cur = null; complex = false; rpN = 0; if (!on()) real.beginPath(); };
+  sh.moveTo = (x, y) => { start(dev(x, y)); toReal('moveTo', x, y); }; // a bare moveTo draws nothing: only what follows it can make the path complex
+  sh.lineTo = (x, y) => { const p = dev(x, y); if (cur) cur.push(p); else start(p); complex = true; toReal('lineTo', x, y); };
+  sh.closePath = () => { if (cur && cur.length > 1) { cur.closed = true; start(cur[0]); } toReal('closePath'); };
   const curve = (pts, n) => { if (!cur) { start(pts[0]); } const p0 = cur[cur.length - 1]; for (let i = 1; i <= n; i++) { const t = i / n, u = 1 - t; if (pts.length === 2) { const [c, e] = pts; cur.push([u * u * p0[0] + 2 * u * t * c[0] + t * t * e[0], u * u * p0[1] + 2 * u * t * c[1] + t * t * e[1]]); } else { const [c1, c2, e] = pts; cur.push([u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * e[0], u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * e[1]]); } } };
-  sh.quadraticCurveTo = (cx, cy, x, y) => { complex = true; curve([dev(cx, cy), dev(x, y)], 6); real.quadraticCurveTo(cx, cy, x, y); };
-  sh.bezierCurveTo = (a1, b1, a2, b2, x, y) => { complex = true; curve([dev(a1, b1), dev(a2, b2), dev(x, y)], 8); real.bezierCurveTo(a1, b1, a2, b2, x, y); };
-  sh.rect = (x, y, w, h) => { complex = true; start(dev(x, y)); cur.push(dev(x + w, y), dev(x + w, y + h), dev(x, y + h)); cur.closed = true; start(cur[0]); real.rect(x, y, w, h); };
-  for (const k of ['roundRect', 'arcTo']) if (typeof real[k] === 'function') sh[k] = (...a) => { complex = true; lines.bad = true; real[k](...a); };
+  sh.quadraticCurveTo = (cx, cy, x, y) => { complex = true; curve([dev(cx, cy), dev(x, y)], 6); toReal('quadraticCurveTo', cx, cy, x, y); };
+  sh.bezierCurveTo = (a1, b1, a2, b2, x, y) => { complex = true; curve([dev(a1, b1), dev(a2, b2), dev(x, y)], 8); toReal('bezierCurveTo', a1, b1, a2, b2, x, y); };
+  sh.rect = (x, y, w, h) => { complex = true; start(dev(x, y)); cur.push(dev(x + w, y), dev(x + w, y + h), dev(x, y + h)); cur.closed = true; start(cur[0]); toReal('rect', x, y, w, h); };
+  for (const k of ['roundRect', 'arcTo']) if (typeof real[k] === 'function') sh[k] = (a0, a1, a2, a3, a4, a5) => { complex = true; lines.bad = true; toReal(k, a0, a1, a2, a3, a4, a5); };
   const FULL = Math.PI * 2 - 1e-3;
   const arcPts = (x, y, rx, ry, rot, a0, a1, ccw) => {
     let span = a1 - a0;
@@ -554,8 +566,22 @@ export function createSpriteContext(real, R) {
     for (let i = 0; i <= n; i++) { const t = a0 + span * i / n, ex = Math.cos(t) * rx, ey = Math.sin(t) * ry, p = dev(x + ex * cs - ey * sn, y + ex * sn + ey * cs); if (cur) cur.push(p); else start(p); }
     if (Math.abs(a1 - a0) >= FULL) { cur.closed = true; start(cur[cur.length - 1]); }
   };
-  sh.ellipse = (x, y, rx, ry, rot, a0, a1, ccw) => { if (Math.abs(a1 - a0) >= FULL) { path.push([x, y, rx, ry, rot || 0, m]); cur = null; } else complex = true; if (rx > 0 && ry > 0) arcPts(x, y, rx, ry, rot || 0, a0, a1, ccw); real.ellipse(x, y, rx, ry, rot, a0, a1, ccw); };
-  sh.arc = (x, y, r, a0, a1, ccw) => { if (Math.abs(a1 - a0) >= FULL) { path.push([x, y, r, r, 0, m]); cur = null; } else complex = true; if (r > 0) arcPts(x, y, r, r, 0, a0, a1, ccw); real.arc(x, y, r, a0, a1, ccw); };
+  /* full ellipses are kept as parameters; their outline is only sampled when a stroke or a polygon fill needs it
+     (segment 3: hundreds of contact-shadow ellipses per frame are drawn as discs without building point arrays) */
+  const ell = (x, y, rx, ry, rot, a0, a1, ccw) => {
+    if (Math.abs(a1 - a0) >= FULL) { path.push([x, y, rx, ry, rot, m]); cur = null; if (rx > 0 && ry > 0) lines.push({ lazy: [x, y, rx, ry, rot, a0, a1, ccw, m] }); }
+    else { complex = true; if (rx > 0 && ry > 0) arcPts(x, y, rx, ry, rot, a0, a1, ccw); }
+  };
+  const materialize = () => {
+    let any = false; for (const l of lines) if (l.lazy) { any = true; break; }
+    if (!any) return;
+    const old = lines, bad = old.bad, savedM = m, savedCur = cur;
+    lines = []; if (bad) lines.bad = bad;
+    for (const l of old) { if (l.lazy) { const [x, y, rx, ry, rot, a0, a1, ccw, lm] = l.lazy; m = lm; cur = null; arcPts(x, y, rx, ry, rot, a0, a1, ccw); } else lines.push(l); }
+    m = savedM; cur = savedCur;
+  };
+  sh.ellipse = (x, y, rx, ry, rot, a0, a1, ccw) => { ell(x, y, rx, ry, rot || 0, a0, a1, ccw); toReal('ellipse', x, y, rx, ry, rot, a0, a1, ccw); };
+  sh.arc = (x, y, r, a0, a1, ccw) => { ell(x, y, r, r, 0, a0, a1, ccw); toReal('arc', x, y, r, a0, a1, ccw); };
   /* P6 segment 3: a recorded Path2D (installRecordingPath2D, WebGL mode) is replayed into the shim's own path tracking
      without touching the real context's path, then filled like a normal path (unit contact shadows: hundreds of ellipses) */
   const PATHSTUB = { beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, quadraticCurveTo() {}, bezierCurveTo() {}, rect() {}, ellipse() {}, arc() {} };
@@ -571,6 +597,7 @@ export function createSpriteContext(real, R) {
       if (withPath2D(a[0], () => gpuFill(rule === undefined ? [] : [rule]))) return;
     } else if (gpuFill(a)) return;
     if (on()) R.forwarded(a.length ? 'fill:path2d' : complex ? 'fill:path' : typeof real.fillStyle !== 'string' ? 'fill:gradient' : 'fill:other');
+    if (!(a[0] && typeof a[0] === 'object')) flushRealPath();
     real.fill(...a);
   };
   const gpuFill = (a) => {
@@ -589,6 +616,7 @@ export function createSpriteContext(real, R) {
     }
     // P6 segment 2: polygon paths (lines, curves, partial arcs, rects) are ear-clipped into triangles, one per subpath
     if ((!a.length || a[0] === 'nonzero' || a[0] === 'evenodd') && on() && complex && !lines.bad && plain() && noFilter()) {
+      materialize();
       const b = blend(), c = parseColor(real.fillStyle, colors);
       let pts = 0; for (const l of lines) pts += l.length;
       if (b >= 0 && c && pts <= 2048) { const al = real.globalAlpha; for (const l of lines) if (l.length >= 3) (l.length > 96 ? fanOrClip : earClip)(l, (p, q, r) => R.tri(p, q, r, c, al, b === 1)); return true; } // segment 3: big outlines too (convex ones as a fan, others ear-clipped with a grid-free O(n^2) bound of 2048 points)
@@ -616,10 +644,12 @@ export function createSpriteContext(real, R) {
     if (a.length && a[0] && a[0].__ops && on()) { if (withPath2D(a[0], () => gpuStroke())) return; }
     else if (!a.length && gpuStroke()) return;
     if (on()) R.forwarded(a.length ? 'stroke:path2d' : typeof real.strokeStyle !== 'string' ? 'stroke:gradient' : 'stroke:other');
+    if (!(a[0] && typeof a[0] === 'object')) flushRealPath();
     real.stroke(...a);
   };
   const gpuStroke = () => {
     if (on() && !lines.bad && plain() && noFilter()) {
+      materialize();
       const b = blend(), ss = real.strokeStyle, c = parseColor(ss, colors);
       if (b >= 0 && !c && typeof ss !== 'string' && !dashed) { let w = real.lineWidth * scaleOf(), al = real.globalAlpha; if (w < 1) { al *= w; w = 1; } if (gradientStroke(ss, w, al, b === 1)) return true; }
       if (b >= 0 && c) {
@@ -668,14 +698,15 @@ export function createSpriteContext(real, R) {
   sh.putImageData = (...a) => { if (on()) R.forwarded('putImageData'); real.putImageData(...a); };
   Object.defineProperty(sh, 'canvas', { get: () => real.canvas });
   sh.__sprite = true;
+  for (const k of ['isPointInPath', 'isPointInStroke']) if (typeof real[k] === 'function') sh[k] = (...a) => { if (!(a[0] && typeof a[0] === 'object')) flushRealPath(); return real[k](...a); };
   sh.__matrix = () => m;
   /* P6 segment 3: paint one entity on another 2D context (the scratch canvas) through the same calls: every operation goes
      straight to that context (pass-through); the shim's own matrix/path/dash state is restored afterwards. */
   let redirected = false;
   sh.__paintOn = (g, fn) => {
-    const saved = [real, m, stack.slice(), clipDepth, path, lines, cur, complex, dashed, dash, dashStack.slice()];
+    const saved = [real, m, stack.slice(), clipDepth, path, lines, cur, complex, dashed, dash, dashStack.slice()], savedRp = rp, savedRpN = rpN; rp = []; rpN = 0;
     real = g; redirected = true; m = [1, 0, 0, 1, 0, 0]; stack.length = 0; clipDepth = -1;
-    try { fn(); } finally { [real, m] = saved; stack.length = 0; stack.push(...saved[2]); [, , , clipDepth, path, lines, cur, complex, dashed, dash] = saved; dashStack.length = 0; dashStack.push(...saved[10]); redirected = false; }
+    try { fn(); } finally { [real, m] = saved; stack.length = 0; stack.push(...saved[2]); [, , , clipDepth, path, lines, cur, complex, dashed, dash] = saved; dashStack.length = 0; dashStack.push(...saved[10]); rp = savedRp; rpN = savedRpN; redirected = false; }
   };
   return sh;
 }

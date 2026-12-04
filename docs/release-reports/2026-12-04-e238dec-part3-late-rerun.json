@@ -1,0 +1,337 @@
+{
+ "verdict": "WARN",
+ "meta": {
+  "commit": "e238dec",
+  "branch": "feature/p6-render",
+  "dirty": false,
+  "date": "2026-12-04T05:12:00.850Z",
+  "mode": "full",
+  "node": "v22.23.4",
+  "cpus": 2,
+  "platform": "linux",
+  "arch": "x64",
+  "cpuModel": "Intel(R) Xeon(R) Processor @ 2.10GHz"
+ },
+ "baseline": {
+  "commit": "fb70bd1",
+  "branch": "claude/release-gates",
+  "dirty": false,
+  "date": "2026-11-11T11:22:10.435Z",
+  "mode": "full",
+  "node": "v22.23.4",
+  "cpus": 2,
+  "platform": "linux"
+ },
+ "checks": [
+  {
+   "area": "后期",
+   "name": "397 单位 每步均值",
+   "value": 5.68,
+   "baseline": 7.16,
+   "unit": "ms",
+   "rule": "timing",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "397 单位 每步 p50",
+   "value": 4.33,
+   "baseline": 6.29,
+   "unit": "ms",
+   "rule": "timing",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "397 单位 每步 p95",
+   "value": 12.4,
+   "baseline": 13.38,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "397 单位 >40 ms 尖峰（第 20 步后，P0 验收：0）",
+   "value": 1,
+   "baseline": 0,
+   "unit": "",
+   "rule": "custom",
+   "status": "WARN",
+   "why": "有少量 >40 ms 步（可能是本机负载，复测）"
+  },
+  {
+   "area": "后期",
+   "name": "397 单位 每步最大值（第 20 步后）",
+   "value": 46.4,
+   "baseline": 23.54,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 帧间隔 p50",
+   "value": 91.7,
+   "baseline": 64.14,
+   "unit": "ms",
+   "rule": "timingNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 帧间隔 p95",
+   "value": 141.7,
+   "baseline": 96.13,
+   "unit": "ms",
+   "rule": "timingNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 sim.tick p95",
+   "value": 8.3,
+   "baseline": 10.69,
+   "unit": "ms",
+   "rule": "tail",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 HUD render p50",
+   "value": 28.9,
+   "baseline": 14.84,
+   "unit": "ms",
+   "rule": "hud",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "浏览器 HUD update p50",
+   "value": 0.3,
+   "baseline": 8.77,
+   "unit": "ms",
+   "rule": "hud",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "drawImage/帧",
+   "value": 629.8,
+   "baseline": 656,
+   "unit": "",
+   "rule": "countNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "save/帧",
+   "value": 1224.8,
+   "baseline": 1268.5,
+   "unit": "",
+   "rule": "countNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "getImageData/帧",
+   "value": 0,
+   "baseline": 0.5,
+   "unit": "",
+   "rule": "countNoisy",
+   "status": "PASS",
+   "why": ""
+  },
+  {
+   "area": "后期",
+   "name": "默认路径",
+   "value": "Worker",
+   "baseline": null,
+   "unit": "",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "P6-A 起默认在 Web Worker 里模拟；上面的帧间隔/HUD/绘制次数取自默认页面，sim.tick p95 取自 ?simWorker=0 对照"
+  },
+  {
+   "area": "后期",
+   "name": "主线程 JS/帧（默认 Worker）",
+   "value": 37,
+   "baseline": 34.9,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "update 0.3 ms，帧应用 0.81 ms；Worker 每秒 21 步，每步 11.85 ms，组帧 4.91 ms"
+  },
+  {
+   "area": "后期",
+   "name": "主线程 JS/帧（?simWorker=0 对照）",
+   "value": 34.9,
+   "baseline": null,
+   "unit": "ms",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "帧间隔 p50 83.4 / p95 133.3 ms，update 9.5 ms，render 21.4 ms"
+  },
+  {
+   "area": "后期",
+   "name": "Worker 回退/页面错误",
+   "value": 0,
+   "baseline": 0,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": "Worker 全程运行，无错误"
+  },
+  {
+   "area": "后期",
+   "name": "WebGL（只算 JS，不光栅化）帧间隔 p50/p95（默认 Worker + ?renderer=webgl&glnull=1）",
+   "value": "58.3/108.4",
+   "baseline": "91.7/141.7",
+   "unit": "ms",
+   "rule": "custom",
+   "status": "INFO",
+   "why": "主线程 JS/帧 49.1 ms（Canvas 2D 37）；render p50 37.1 ms（28.9）；每帧 draw call 12.9（Canvas 2D drawImage 629.8），四边形 5283.4，转交叠加层 0"
+  },
+  {
+   "area": "后期",
+   "name": "WebGL 回退/页面错误",
+   "value": 0,
+   "baseline": 0,
+   "unit": "",
+   "rule": "custom",
+   "status": "PASS",
+   "why": "WebGL 全程运行"
+  }
+ ],
+ "results": {
+  "late": {
+   "sim": {
+    "units": 397,
+    "steps": 600,
+    "reps": 3,
+    "meanMs": 5.68,
+    "p50": 4.33,
+    "p95": 12.4,
+    "max": 61.2,
+    "over40": 2,
+    "over40Steady": 1,
+    "maxSteady": 46.4,
+    "over25": 4,
+    "fingerprint": "45df25f4"
+   },
+   "browser": {
+    "viewport": "1920x1080",
+    "units": 412,
+    "unitsAlive": 364,
+    "frames": [
+     107,
+     98
+    ],
+    "fps": 11,
+    "mainJsPerFrame": 37,
+    "mainTaskPerFrame": 101.1,
+    "frameP50": 91.7,
+    "frameP95": 141.7,
+    "simP50": 0,
+    "simP95": 0,
+    "renderP50": 28.9,
+    "renderP95": 50.8,
+    "updateP50": 0.3,
+    "updateP95": 0.8,
+    "drawImagePerFrame": 629.8,
+    "savePerFrame": 1224.8,
+    "getImageDataPerFrame": 0,
+    "errors": [],
+    "path": "worker",
+    "stepsPerSec": 21,
+    "workerTickMs": 11.85,
+    "frameBuildMs": 4.91,
+    "applyMs": 0.81,
+    "owedDropped": 0,
+    "fallback": null
+   },
+   "main": {
+    "viewport": "1920x1080",
+    "units": 412,
+    "unitsAlive": 359.5,
+    "frames": [
+     108,
+     109
+    ],
+    "fps": 12,
+    "mainJsPerFrame": 34.9,
+    "mainTaskPerFrame": 95.7,
+    "frameP50": 83.4,
+    "frameP95": 133.3,
+    "simP50": 4.9,
+    "simP95": 8.3,
+    "renderP50": 21.4,
+    "renderP95": 32.1,
+    "updateP50": 9.5,
+    "updateP95": 21.6,
+    "drawImagePerFrame": 571.8,
+    "savePerFrame": 1197.8,
+    "getImageDataPerFrame": 0,
+    "errors": [],
+    "path": "main"
+   },
+   "webgl": {
+    "viewport": "1920x1080",
+    "units": 412,
+    "unitsAlive": 372,
+    "frames": [
+     131,
+     225
+    ],
+    "fps": 17.5,
+    "mainJsPerFrame": 49.1,
+    "mainTaskPerFrame": 61.7,
+    "frameP50": 58.3,
+    "frameP95": 108.4,
+    "simP50": 0,
+    "simP95": 0,
+    "renderP50": 37.1,
+    "renderP95": 62.8,
+    "updateP50": 0.3,
+    "updateP95": 3.2,
+    "drawImagePerFrame": 42,
+    "savePerFrame": 1120.5,
+    "getImageDataPerFrame": 1,
+    "errors": [],
+    "path": "worker",
+    "renderer": "webgl",
+    "gl": {
+     "mode": "webgl",
+     "reason": null,
+     "drawCallsPerFrame": 12.9,
+     "quadsPerFrame": 5283.4,
+     "forwardedPerFrame": 0,
+     "uploadsMB": 12.8,
+     "memory": {
+      "pages": 8,
+      "pageBytes": 134217728,
+      "standalone": 1,
+      "standaloneBytes": 34015520,
+      "budget": {
+       "pages": 8,
+       "standaloneBytes": 167772160
+      }
+     }
+    },
+    "fallback": null
+   }
+  },
+  "calibrationMs": 50.03
+ }
+}

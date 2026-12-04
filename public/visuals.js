@@ -46,9 +46,9 @@ const art={ready,loaded:false,src:assetSrc,image:decodedImage,releaseImage:img=>
 const canvasBudget=(()=>{const q=(()=>{try{return new URLSearchParams(location.search)}catch{return new URLSearchParams('')}})(),coarse=typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches,mem=typeof navigator!=='undefined'&&navigator.deviceMemory||8;
   /* P6 segment 3: the WebGL renderer (default since 6a39b5a) keeps what it drew in GPU atlas pages and replays recorded draw lists,
      so these derived canvases are only read when an entity's picture is re-recorded: a much smaller budget suffices
-     (desktop 80 MB, touch 48 MB, low-memory 32 MB; 40 MB thrashed the atlas). If WebGL fails at runtime the renderer restores the Canvas 2D budget (setLimit). */
+     (touch 96 -> 64 MB, low-memory 64 -> 48 MB; desktop stays 160 MB: in the late battle 80-120 MB made caches rebuild and cost 4-7 ms of JS per frame). If WebGL fails at runtime the renderer restores the Canvas 2D budget (setLimit). */
   const webgl=(()=>{const r=q.get('renderer');if(r==='canvas2d')return false;if(r!=='webgl'){try{if(localStorage.getItem('kingdom-renderer')==='canvas2d')return false}catch{}}return typeof WebGLRenderingContext!=='undefined'})(),
-  canvasLimit=(+q.get('canvasBudget')>0?+q.get('canvasBudget'):webgl?(mem<=4?32:coarse?48:80):mem<=4?64:coarse?96:160),
+  canvasLimit=(+q.get('canvasBudget')>0?+q.get('canvasBudget'):webgl?(mem<=4?48:coarse?64:160):mem<=4?64:coarse?96:160),
   MB=1048576;let limit=canvasLimit*MB;const canvas2dLimit=(+q.get('canvasBudget')>0?+q.get('canvasBudget'):mem<=4?64:coarse?96:160)*MB,caches=new Map();let total=0,frame=0,clock=0,trimmedAt=-1,evicted=0,evictedBytes=0,peak=0,overshoot=0;
   if(typeof requestAnimationFrame==='function'){const tick=()=>{frame++;requestAnimationFrame(tick)};requestAnimationFrame(tick)}
   const sizeOf=v=>{if(!v)return 0;if(typeof v.width==='number'&&typeof v.getContext==='function')return v.width*v.height*4;if(ArrayBuffer.isView(v))return v.byteLength;let n=0;if(typeof v==='object')for(const k in v){const x=v[k];if(x&&typeof x==='object'){if(typeof x.getContext==='function')n+=x.width*x.height*4;else if(ArrayBuffer.isView(x))n+=x.byteLength;else if(Array.isArray(x))for(const y of x)if(y&&typeof y.getContext==='function')n+=y.width*y.height*4}}return n};

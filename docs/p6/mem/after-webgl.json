@@ -27,94 +27,94 @@
    "kinds": 12
   },
   "dpr": 1,
-  "pssMB": 1167,
-  "rendererMB": 661,
-  "rendererPrivateMB": 593,
-  "gpuProcessMB": 311,
-  "jsHeapMB": 20,
+  "pssMB": 1206,
+  "rendererMB": 704,
+  "rendererPrivateMB": 636,
+  "gpuProcessMB": 304,
+  "jsHeapMB": 19,
   "imageMB": 25,
   "images": 7,
-  "canvasMB": 297,
-  "canvases": 1788,
+  "canvasMB": 341,
+  "canvases": 2169,
   "attack": {
-   "sets": 17,
-   "mb": 23
+   "sets": 19,
+   "mb": 28
   },
   "canvasBudget": {
-   "limitMB": 80,
-   "usedMB": 78.9,
-   "peakMB": 80.2,
-   "overshootMB": 0.2,
-   "evicted": 688,
-   "evictedMB": 73.6,
+   "limitMB": 160,
+   "usedMB": 141.6,
+   "peakMB": 142.5,
+   "overshootMB": 0,
+   "evicted": 0,
+   "evictedMB": 0,
    "caches": {
     "dynasty-art:variants": {
-     "entries": 0,
-     "MB": 0
+     "entries": 7,
+     "MB": 0.4
     },
     "architecture-art:cache": {
      "entries": 0,
      "MB": 0
     },
     "troop-art:cache": {
-     "entries": 0,
+     "entries": 1,
      "MB": 0
     },
     "unit-motion:gait": {
-     "entries": 183,
-     "MB": 1.8
+     "entries": 192,
+     "MB": 1.9
     },
     "painted-troops:variants": {
-     "entries": 4,
-     "MB": 0.6
+     "entries": 18,
+     "MB": 3.6
     },
     "painted-architecture:cache": {
      "entries": 3,
      "MB": 1
     },
     "interaction-art:tints": {
-     "entries": 0,
-     "MB": 0
+     "entries": 8,
+     "MB": 1.3
     },
     "wall-art:tinted": {
      "entries": 0,
      "MB": 0
     },
     "detail-art:tints": {
-     "entries": 38,
-     "MB": 3.6
+     "entries": 82,
+     "MB": 11.1
     },
     "building-damage-art:masks": {
      "entries": 0,
      "MB": 0
     },
     "direction-art:tints": {
-     "entries": 36,
-     "MB": 3.9
+     "entries": 97,
+     "MB": 11.1
     },
     "attack-art:sets": {
-     "entries": 17,
-     "MB": 23.2
+     "entries": 19,
+     "MB": 28.2
     },
     "attack-art:tints": {
-     "entries": 289,
-     "MB": 20.8
+     "entries": 330,
+     "MB": 23.8
     },
     "precision-picking:cache": {
-     "entries": 47,
-     "MB": 8
+     "entries": 240,
+     "MB": 29.1
     },
     "precision-picking:poseCache": {
-     "entries": 108,
-     "MB": 10.6
+     "entries": 219,
+     "MB": 21.2
     },
     "precision-picking:ghosts": {
-     "entries": 70,
-     "MB": 5.4
+     "entries": 96,
+     "MB": 7.4
     },
     "visuals:red": {
-     "entries": 0,
-     "MB": 0
+     "entries": 1,
+     "MB": 1.4
     }
    }
   },
@@ -157,26 +157,26 @@
    "kinds": 12
   },
   "dpr": 1.25,
-  "pssMB": 956,
-  "rendererMB": 567,
-  "rendererPrivateMB": 522,
-  "gpuProcessMB": 193,
+  "pssMB": 966,
+  "rendererMB": 581,
+  "rendererPrivateMB": 536,
+  "gpuProcessMB": 192,
   "jsHeapMB": 16,
   "imageMB": 25,
   "images": 7,
-  "canvasMB": 259,
-  "canvases": 1204,
+  "canvasMB": 274,
+  "canvases": 1404,
   "attack": {
    "sets": 17,
    "mb": 23
   },
   "canvasBudget": {
-   "limitMB": 48,
-   "usedMB": 45.2,
-   "peakMB": 51.9,
-   "overshootMB": 3.8,
-   "evicted": 1992,
-   "evictedMB": 179.8,
+   "limitMB": 64,
+   "usedMB": 63.5,
+   "peakMB": 64.6,
+   "overshootMB": 0,
+   "evicted": 1204,
+   "evictedMB": 98.3,
    "caches": {
     "dynasty-art:variants": {
      "entries": 0,
@@ -191,8 +191,8 @@
      "MB": 0
     },
     "unit-motion:gait": {
-     "entries": 0,
-     "MB": 0
+     "entries": 7,
+     "MB": 0.1
     },
     "painted-troops:variants": {
      "entries": 0,
@@ -211,36 +211,36 @@
      "MB": 0
     },
     "detail-art:tints": {
-     "entries": 2,
-     "MB": 0.2
+     "entries": 11,
+     "MB": 1
     },
     "building-damage-art:masks": {
      "entries": 0,
      "MB": 0
     },
     "direction-art:tints": {
-     "entries": 9,
-     "MB": 1.1
+     "entries": 25,
+     "MB": 2.5
     },
     "attack-art:sets": {
      "entries": 17,
      "MB": 23.2
     },
     "attack-art:tints": {
-     "entries": 19,
-     "MB": 1.4
+     "entries": 161,
+     "MB": 11.6
     },
     "precision-picking:cache": {
-     "entries": 34,
-     "MB": 6.8
+     "entries": 61,
+     "MB": 9.9
     },
     "precision-picking:poseCache": {
-     "entries": 87,
-     "MB": 8.7
+     "entries": 109,
+     "MB": 10.6
     },
     "precision-picking:ghosts": {
-     "entries": 34,
-     "MB": 2.8
+     "entries": 45,
+     "MB": 3.6
     },
     "visuals:red": {
      "entries": 0,

@@ -861,6 +861,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     };
     sh.clip = (...a) => {
       clipDepth = stack.length;
+      if (!(a[0] && typeof a[0] === "object")) flushRealPath();
       real.clip(...a);
     };
     const plain = () => clipDepth < 0 && real.globalCompositeOperation !== "copy";
@@ -1003,30 +1004,66 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       cur = [p];
       lines.push(cur);
     };
+    let rp = [], rpN = 0;
+    const RPS = 10;
+    const toReal = (k, a0, a1, a2, a3, a4, a5, a6, a7) => {
+      if (!on()) {
+        real[k](a0, a1, a2, a3, a4, a5, a6, a7);
+        return;
+      }
+      const o = rpN * RPS;
+      rp[o] = k;
+      rp[o + 1] = m;
+      rp[o + 2] = a0;
+      rp[o + 3] = a1;
+      rp[o + 4] = a2;
+      rp[o + 5] = a3;
+      rp[o + 6] = a4;
+      rp[o + 7] = a5;
+      rp[o + 8] = a6;
+      rp[o + 9] = a7;
+      rpN++;
+    };
+    const flushRealPath = () => {
+      if (!rpN) return;
+      real.beginPath();
+      for (let i = 0; i < rpN; i++) {
+        const o = i * RPS, om = rp[o + 1], k = rp[o];
+        real.setTransform(om[0], om[1], om[2], om[3], om[4], om[5]);
+        if (k === "closePath") real.closePath();
+        else if (k === "moveTo" || k === "lineTo") real[k](rp[o + 2], rp[o + 3]);
+        else if (k === "quadraticCurveTo" || k === "rect") real[k](rp[o + 2], rp[o + 3], rp[o + 4], rp[o + 5]);
+        else if (k === "arc") real.arc(rp[o + 2], rp[o + 3], rp[o + 4], rp[o + 5], rp[o + 6], rp[o + 7]);
+        else real[k](rp[o + 2], rp[o + 3], rp[o + 4], rp[o + 5], rp[o + 6], rp[o + 7], rp[o + 8], rp[o + 9]);
+      }
+      real.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+      rpN = 0;
+    };
     sh.beginPath = () => {
       path = [];
       lines = [];
       cur = null;
       complex = false;
-      real.beginPath();
+      rpN = 0;
+      if (!on()) real.beginPath();
     };
     sh.moveTo = (x, y) => {
       start(dev(x, y));
-      real.moveTo(x, y);
+      toReal("moveTo", x, y);
     };
     sh.lineTo = (x, y) => {
       const p = dev(x, y);
       if (cur) cur.push(p);
       else start(p);
       complex = true;
-      real.lineTo(x, y);
+      toReal("lineTo", x, y);
     };
     sh.closePath = () => {
       if (cur && cur.length > 1) {
         cur.closed = true;
         start(cur[0]);
       }
-      real.closePath();
+      toReal("closePath");
     };
     const curve = (pts, n) => {
       if (!cur) {
@@ -1047,12 +1084,12 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     sh.quadraticCurveTo = (cx, cy, x, y) => {
       complex = true;
       curve([dev(cx, cy), dev(x, y)], 6);
-      real.quadraticCurveTo(cx, cy, x, y);
+      toReal("quadraticCurveTo", cx, cy, x, y);
     };
     sh.bezierCurveTo = (a1, b1, a2, b2, x, y) => {
       complex = true;
       curve([dev(a1, b1), dev(a2, b2), dev(x, y)], 8);
-      real.bezierCurveTo(a1, b1, a2, b2, x, y);
+      toReal("bezierCurveTo", a1, b1, a2, b2, x, y);
     };
     sh.rect = (x, y, w, h) => {
       complex = true;
@@ -1060,12 +1097,12 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       cur.push(dev(x + w, y), dev(x + w, y + h), dev(x, y + h));
       cur.closed = true;
       start(cur[0]);
-      real.rect(x, y, w, h);
+      toReal("rect", x, y, w, h);
     };
-    for (const k of ["roundRect", "arcTo"]) if (typeof real[k] === "function") sh[k] = (...a) => {
+    for (const k of ["roundRect", "arcTo"]) if (typeof real[k] === "function") sh[k] = (a0, a1, a2, a3, a4, a5) => {
       complex = true;
       lines.bad = true;
-      real[k](...a);
+      toReal(k, a0, a1, a2, a3, a4, a5);
     };
     const FULL = Math.PI * 2 - 1e-3;
     const arcPts = (x, y, rx, ry, rot, a0, a1, ccw) => {
@@ -1084,21 +1121,44 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         start(cur[cur.length - 1]);
       }
     };
-    sh.ellipse = (x, y, rx, ry, rot, a0, a1, ccw) => {
+    const ell = (x, y, rx, ry, rot, a0, a1, ccw) => {
       if (Math.abs(a1 - a0) >= FULL) {
-        path.push([x, y, rx, ry, rot || 0, m]);
+        path.push([x, y, rx, ry, rot, m]);
         cur = null;
-      } else complex = true;
-      if (rx > 0 && ry > 0) arcPts(x, y, rx, ry, rot || 0, a0, a1, ccw);
-      real.ellipse(x, y, rx, ry, rot, a0, a1, ccw);
+        if (rx > 0 && ry > 0) lines.push({ lazy: [x, y, rx, ry, rot, a0, a1, ccw, m] });
+      } else {
+        complex = true;
+        if (rx > 0 && ry > 0) arcPts(x, y, rx, ry, rot, a0, a1, ccw);
+      }
+    };
+    const materialize = () => {
+      let any = false;
+      for (const l of lines) if (l.lazy) {
+        any = true;
+        break;
+      }
+      if (!any) return;
+      const old = lines, bad = old.bad, savedM = m, savedCur = cur;
+      lines = [];
+      if (bad) lines.bad = bad;
+      for (const l of old) {
+        if (l.lazy) {
+          const [x, y, rx, ry, rot, a0, a1, ccw, lm] = l.lazy;
+          m = lm;
+          cur = null;
+          arcPts(x, y, rx, ry, rot, a0, a1, ccw);
+        } else lines.push(l);
+      }
+      m = savedM;
+      cur = savedCur;
+    };
+    sh.ellipse = (x, y, rx, ry, rot, a0, a1, ccw) => {
+      ell(x, y, rx, ry, rot || 0, a0, a1, ccw);
+      toReal("ellipse", x, y, rx, ry, rot, a0, a1, ccw);
     };
     sh.arc = (x, y, r, a0, a1, ccw) => {
-      if (Math.abs(a1 - a0) >= FULL) {
-        path.push([x, y, r, r, 0, m]);
-        cur = null;
-      } else complex = true;
-      if (r > 0) arcPts(x, y, r, r, 0, a0, a1, ccw);
-      real.arc(x, y, r, a0, a1, ccw);
+      ell(x, y, r, r, 0, a0, a1, ccw);
+      toReal("arc", x, y, r, a0, a1, ccw);
     };
     const PATHSTUB = { beginPath() {
     }, moveTo() {
@@ -1134,6 +1194,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         if (withPath2D(a[0], () => gpuFill(rule === void 0 ? [] : [rule]))) return;
       } else if (gpuFill(a)) return;
       if (on()) R.forwarded(a.length ? "fill:path2d" : complex ? "fill:path" : typeof real.fillStyle !== "string" ? "fill:gradient" : "fill:other");
+      if (!(a[0] && typeof a[0] === "object")) flushRealPath();
       real.fill(...a);
     };
     const gpuFill = (a) => {
@@ -1155,6 +1216,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         }
       }
       if ((!a.length || a[0] === "nonzero" || a[0] === "evenodd") && on() && complex && !lines.bad && plain() && noFilter()) {
+        materialize();
         const b = blend(), c = parseColor(real.fillStyle, colors);
         let pts = 0;
         for (const l of lines) pts += l.length;
@@ -1194,10 +1256,12 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         if (withPath2D(a[0], () => gpuStroke())) return;
       } else if (!a.length && gpuStroke()) return;
       if (on()) R.forwarded(a.length ? "stroke:path2d" : typeof real.strokeStyle !== "string" ? "stroke:gradient" : "stroke:other");
+      if (!(a[0] && typeof a[0] === "object")) flushRealPath();
       real.stroke(...a);
     };
     const gpuStroke = () => {
       if (on() && !lines.bad && plain() && noFilter()) {
+        materialize();
         const b = blend(), ss = real.strokeStyle, c = parseColor(ss, colors);
         if (b >= 0 && !c && typeof ss !== "string" && !dashed) {
           let w = real.lineWidth * scaleOf(), al = real.globalAlpha;
@@ -1302,10 +1366,16 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     };
     Object.defineProperty(sh, "canvas", { get: () => real.canvas });
     sh.__sprite = true;
+    for (const k of ["isPointInPath", "isPointInStroke"]) if (typeof real[k] === "function") sh[k] = (...a) => {
+      if (!(a[0] && typeof a[0] === "object")) flushRealPath();
+      return real[k](...a);
+    };
     sh.__matrix = () => m;
     let redirected = false;
     sh.__paintOn = (g, fn) => {
-      const saved = [real, m, stack.slice(), clipDepth, path, lines, cur, complex, dashed, dash, dashStack.slice()];
+      const saved = [real, m, stack.slice(), clipDepth, path, lines, cur, complex, dashed, dash, dashStack.slice()], savedRp = rp, savedRpN = rpN;
+      rp = [];
+      rpN = 0;
       real = g;
       redirected = true;
       m = [1, 0, 0, 1, 0, 0];
@@ -1320,6 +1390,8 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         [, , , clipDepth, path, lines, cur, complex, dashed, dash] = saved;
         dashStack.length = 0;
         dashStack.push(...saved[10]);
+        rp = savedRp;
+        rpN = savedRpN;
         redirected = false;
       }
     };
