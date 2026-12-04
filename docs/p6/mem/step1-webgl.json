@@ -1,0 +1,264 @@
+{
+ "desktop": {
+  "profile": "desktop",
+  "gpu": true,
+  "render": {
+   "mode": "webgl",
+   "reason": null,
+   "gl": {
+    "pages": 6,
+    "pageBytes": 100663296,
+    "standalone": 1,
+    "standaloneBytes": 34015520,
+    "budget": {
+     "pages": 6,
+     "standaloneBytes": 167772160
+    }
+   }
+  },
+  "setup": {
+   "units": 412,
+   "nations": [
+    "?",
+    "?",
+    "?",
+    "?"
+   ],
+   "kinds": 12
+  },
+  "dpr": 1,
+  "pssMB": 1083,
+  "rendererMB": 605,
+  "rendererPrivateMB": 537,
+  "gpuProcessMB": 281,
+  "jsHeapMB": 14,
+  "imageMB": 30,
+  "images": 10,
+  "canvasMB": 269,
+  "canvases": 1236,
+  "attack": {
+   "sets": 11,
+   "mb": 12
+  },
+  "canvasBudget": {
+   "limitMB": 40,
+   "usedMB": 37.8,
+   "peakMB": 49.6,
+   "overshootMB": 9.6,
+   "evicted": 16467,
+   "evictedMB": 1375.3,
+   "caches": {
+    "dynasty-art:variants": {
+     "entries": 0,
+     "MB": 0
+    },
+    "architecture-art:cache": {
+     "entries": 0,
+     "MB": 0
+    },
+    "troop-art:cache": {
+     "entries": 0,
+     "MB": 0
+    },
+    "unit-motion:gait": {
+     "entries": 11,
+     "MB": 0.2
+    },
+    "painted-troops:variants": {
+     "entries": 0,
+     "MB": 0
+    },
+    "painted-architecture:cache": {
+     "entries": 3,
+     "MB": 1
+    },
+    "interaction-art:tints": {
+     "entries": 0,
+     "MB": 0
+    },
+    "wall-art:tinted": {
+     "entries": 0,
+     "MB": 0
+    },
+    "detail-art:tints": {
+     "entries": 8,
+     "MB": 0.8
+    },
+    "building-damage-art:masks": {
+     "entries": 0,
+     "MB": 0
+    },
+    "direction-art:tints": {
+     "entries": 7,
+     "MB": 0.8
+    },
+    "attack-art:sets": {
+     "entries": 11,
+     "MB": 12.4
+    },
+    "attack-art:tints": {
+     "entries": 59,
+     "MB": 4.2
+    },
+    "precision-picking:cache": {
+     "entries": 69,
+     "MB": 11
+    },
+    "precision-picking:poseCache": {
+     "entries": 31,
+     "MB": 3.2
+    },
+    "precision-picking:ghosts": {
+     "entries": 53,
+     "MB": 4.3
+    },
+    "visuals:red": {
+     "entries": 0,
+     "MB": 0
+    }
+   }
+  },
+  "assets": null,
+  "imageList": [
+   "",
+   "sized/cliffs-v4.webp",
+   "sized/functional-buildings-v2.webp",
+   "sized/guardian-fire.webp",
+   "sized/meadow.webp",
+   "sized/resource-nodes-n1-v41.webp",
+   "sized/walls-v1.webp"
+  ],
+  "errors": []
+ },
+ "phone": {
+  "profile": "phone",
+  "gpu": true,
+  "render": {
+   "mode": "webgl",
+   "reason": null,
+   "gl": {
+    "pages": 4,
+    "pageBytes": 67108864,
+    "standalone": 1,
+    "standaloneBytes": 34015520,
+    "budget": {
+     "pages": 4,
+     "standaloneBytes": 75497472
+    }
+   }
+  },
+  "setup": {
+   "units": 412,
+   "nations": [
+    "?",
+    "?",
+    "?",
+    "?"
+   ],
+   "kinds": 12
+  },
+  "dpr": 0.75,
+  "pssMB": 945,
+  "rendererMB": 558,
+  "rendererPrivateMB": 515,
+  "gpuProcessMB": 188,
+  "jsHeapMB": 17,
+  "imageMB": 32,
+  "images": 11,
+  "canvasMB": 260,
+  "canvases": 1082,
+  "attack": {
+   "sets": 10,
+   "mb": 12
+  },
+  "canvasBudget": {
+   "limitMB": 24,
+   "usedMB": 22,
+   "peakMB": 39,
+   "overshootMB": 14.9,
+   "evicted": 18661,
+   "evictedMB": 1854.8,
+   "caches": {
+    "dynasty-art:variants": {
+     "entries": 0,
+     "MB": 0
+    },
+    "architecture-art:cache": {
+     "entries": 0,
+     "MB": 0
+    },
+    "troop-art:cache": {
+     "entries": 0,
+     "MB": 0
+    },
+    "unit-motion:gait": {
+     "entries": 3,
+     "MB": 0
+    },
+    "painted-troops:variants": {
+     "entries": 0,
+     "MB": 0
+    },
+    "painted-architecture:cache": {
+     "entries": 2,
+     "MB": 0.7
+    },
+    "interaction-art:tints": {
+     "entries": 0,
+     "MB": 0
+    },
+    "wall-art:tinted": {
+     "entries": 0,
+     "MB": 0
+    },
+    "detail-art:tints": {
+     "entries": 3,
+     "MB": 0.3
+    },
+    "building-damage-art:masks": {
+     "entries": 0,
+     "MB": 0
+    },
+    "direction-art:tints": {
+     "entries": 13,
+     "MB": 1.5
+    },
+    "attack-art:sets": {
+     "entries": 10,
+     "MB": 11.8
+    },
+    "attack-art:tints": {
+     "entries": 4,
+     "MB": 0.3
+    },
+    "precision-picking:cache": {
+     "entries": 20,
+     "MB": 4.9
+    },
+    "precision-picking:poseCache": {
+     "entries": 17,
+     "MB": 1.7
+    },
+    "precision-picking:ghosts": {
+     "entries": 7,
+     "MB": 0.7
+    },
+    "visuals:red": {
+     "entries": 0,
+     "MB": 0
+    }
+   }
+  },
+  "assets": null,
+  "imageList": [
+   "",
+   "sized/cliffs-v4.webp",
+   "sized/functional-buildings-v2.webp",
+   "sized/guardian-fire.webp",
+   "sized/meadow.webp",
+   "sized/resource-nodes-n1-v41.webp",
+   "sized/walls-v1.webp"
+  ],
+  "errors": []
+ }
+}

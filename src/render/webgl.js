@@ -14,7 +14,7 @@
    Up to 8 textures are bound at once (one per sampler slot), so a whole frame is a handful of drawElements calls.
 
    Memory (AGENTS.md: iPad went blank in late game when WebKit's canvas memory cap was hit):
-     - atlas pages are allocated lazily, at most PAGE_BUDGET (desktop 8 = 128 MB, touch 4 = 64 MB, low-memory 2);
+     - atlas pages are allocated lazily, at most PAGE_BUDGET (desktop 6 = 96 MB, touch 4 = 64 MB, low-memory 2);
        a full page set evicts the least recently used page (its cells re-upload on next use);
      - standalone textures have their own byte budget (desktop 160 MB, touch 72 MB, low-memory 40 MB) and are deleted
        after 240 unused frames or when over budget;
@@ -126,7 +126,7 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
   const touch = !!(root.matchMedia && root.matchMedia('(pointer: coarse)').matches);
   const lowMem = (root.navigator?.deviceMemory || 8) <= 2;
   const budget = {
-    pages: opts.pages ?? (lowMem ? 2 : touch ? 4 : 8),
+    pages: opts.pages ?? (lowMem ? 2 : touch ? 4 : 6), // P6 segment 3: desktop 8 -> 6 pages (96 MB)
     standaloneBytes: opts.standaloneBytes ?? (lowMem ? 40 : touch ? 72 : 160) * 1048576,
   };
   const status = { mode: 'webgl', version, reason: null, losses: 0, lost: false };

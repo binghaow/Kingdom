@@ -198,7 +198,8 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     const touch = !!(root2.matchMedia && root2.matchMedia("(pointer: coarse)").matches);
     const lowMem = (root2.navigator?.deviceMemory || 8) <= 2;
     const budget = {
-      pages: opts.pages ?? (lowMem ? 2 : touch ? 4 : 8),
+      pages: opts.pages ?? (lowMem ? 2 : touch ? 4 : 6),
+      // P6 segment 3: desktop 8 -> 6 pages (96 MB)
       standaloneBytes: opts.standaloneBytes ?? (lowMem ? 40 : touch ? 72 : 160) * 1048576
     };
     const status = { mode: "webgl", version, reason: null, losses: 0, lost: false };
@@ -1165,6 +1166,10 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
           R = createSpriteRenderer(root2, canvas, { webgl1: query2.get("webgl") === "1", preserve: query2.has("renderShots"), nullDraw: query2.has("perf") && query2.get("glnull") === "1", onFallback: (r) => {
             reason = r;
             try {
+              root2.KingdomArt?.canvasBudget?.setLimit?.("canvas2d");
+            } catch {
+            }
+            try {
               root2.console?.warn?.("renderer fallback to Canvas 2D:", r);
             } catch {
             }
@@ -1177,6 +1182,10 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
           }
           R = null;
           reason = "WebGL start failed: " + (e?.message || e);
+          try {
+            root2.KingdomArt?.canvasBudget?.setLimit?.("canvas2d");
+          } catch {
+          }
           try {
             root2.console?.warn?.(reason);
           } catch {

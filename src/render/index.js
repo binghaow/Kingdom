@@ -29,12 +29,13 @@ export function createRender(root, query) {
       real = canvas.getContext('2d');
       if (wanted !== 'webgl') return (ctx = real);
       try {
-        R = createSpriteRenderer(root, canvas, { webgl1: query.get('webgl') === '1', preserve: query.has('renderShots'), nullDraw: query.has('perf') && query.get('glnull') === '1', onFallback: (r) => { reason = r; try { root.console?.warn?.('renderer fallback to Canvas 2D:', r); } catch { /* ignore */ } } });
+        R = createSpriteRenderer(root, canvas, { webgl1: query.get('webgl') === '1', preserve: query.has('renderShots'), nullDraw: query.has('perf') && query.get('glnull') === '1', onFallback: (r) => { reason = r; try { root.KingdomArt?.canvasBudget?.setLimit?.('canvas2d'); } catch { /* ignore */ } try { root.console?.warn?.('renderer fallback to Canvas 2D:', r); } catch { /* ignore */ } } });
         return (ctx = createSpriteContext(real, R));
       } catch (e) {
         try { R?.destroy(); } catch { /* ignore */ }
         R = null;
         reason = 'WebGL start failed: ' + (e?.message || e);
+        try { root.KingdomArt?.canvasBudget?.setLimit?.('canvas2d'); } catch { /* ignore */ }
         try { root.console?.warn?.(reason); } catch { /* ignore */ }
         return (ctx = real);
       }
