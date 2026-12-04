@@ -16,7 +16,7 @@ function serve(){const base=path.join(ROOT,'public');const server=http.createSer
 const VIEWPORTS={desktop:{w:1280,h:720,dpr:1,touch:false,zoom:1.1},phone:{w:393,h:852,dpr:3,touch:true,zoom:.9}};
 const KINDS=['infantry','archer','cavalry','musketeer','cannon','halberd','longbow','grenadier','villager'];
 async function measure(browser,port,name,{warm,secs,shots,renderer=null}){const v=VIEWPORTS[name];const ctx=await browser.newContext({viewport:{width:v.w,height:v.h},deviceScaleFactor:v.dpr,hasTouch:v.touch,isMobile:v.touch});const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
-  try{/* the scene is built by editing the page's simulation directly: main thread (P6-A made the worker the default) */await p.goto(`http://127.0.0.1:${port}/?perf=1&simWorker=0${renderer?'&renderer='+renderer:''}`);await p.waitForFunction(()=>window.KingdomArt&&KingdomArt.loaded,null,{timeout:90000});
+  try{/* the scene is built by editing the page's simulation directly: main thread (P6-A made the worker the default) */await p.goto(`http://127.0.0.1:${port}/?perf=1&simWorker=0&renderer=${renderer||'canvas2d'}`);await p.waitForFunction(()=>window.KingdomArt&&KingdomArt.loaded,null,{timeout:90000});
     await p.evaluate(()=>{const P=KingdomSim.Sim.prototype,t=P.tick;P.tick=function(...a){window.__releaseSim=this;return t.apply(this,a)}});
     // Pin the benchmark setting so the compared releases use the same fog workload.
     await p.locator('#world-fog').check();
@@ -42,7 +42,9 @@ async function measure(browser,port,name,{warm,secs,shots,renderer=null}){const 
     const units=await p.evaluate(()=>window.__releaseSim.s.units.filter(u=>u.hp>0).length);
     return {viewport:`${v.w}x${v.h}@${v.dpr}`,drawImagePerFrame:median(sample.perDraw),filteredDrawsPerFrame:median(sample.perFilter),unitsSpawned:n,unitsAlive:units,frames:iv.length,frameP50:r1(pct(iv,.5)),frameP95:r1(pct(iv,.95)),fps:r1(1000/(median(iv)||1)),hudRender:g(/render ([\d.]+)\/([\d.]+)/),hudScene:g(/scene ([\d.]+)\/([\d.]+)/),hudUpdate:g(/update ([\d.]+)\/([\d.]+)/),visible:g(/visible (\d+)/)[0]??null,dpr:(hud.match(/DPR ([\d.]+\/[\d.]+)/)||[])[1]||null,gl,errors:errors.slice(0,3)}}
   finally{await ctx.close()}}
-/* renderer 'webgl' (P6, INFO): the same scene with ?renderer=webgl on SwiftShader (software WebGL, still no GPU) */
+/* renderer 'webgl' (P6, INFO): the same scene with ?renderer=webgl on SwiftShader (software WebGL, still no GPU). The gated
+   run pins ?renderer=canvas2d: WebGL became the default in 6a39b5a, but the baseline is a Canvas 2D measurement and a CPU-emulated
+   GPU cannot be compared with it (real-device WebGL numbers are collected by hand, docs/p6/progress.md). */
 async function run({quick=false,shots,renderer=null}={}){let chromium;try{({chromium}=require('playwright'))}catch(e){return {skipped:'playwright not available: '+e.message}}
   const server=await serve(),port=server.address().port,browser=await chromium.launch({args:String(renderer||'').startsWith('webgl')?['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']:['--disable-gpu'],...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});const reps=quick?1:2,out={note:'headless Chromium --disable-gpu（CPU 软件光栅，无 GPU），2 个共享 CPU 核：只作提交之间的回退信号，不是真机帧率',reps};
   try{for(const name of Object.keys(VIEWPORTS)){const runs=[];for(let i=0;i<reps;i++)runs.push(await measure(browser,port,name,{warm:quick?2:3,secs:quick?10:16,shots:i===0?shots:null,renderer}));

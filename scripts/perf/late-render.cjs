@@ -22,7 +22,7 @@ async function run({secs=10,profile,shot,warm=4,stacks:stacksMode=false,pre=null
   if(saver!==null)await ctx.addInitScript(v=>{try{localStorage.setItem('kingdom-power-saver',v)}catch{}},String(saver));
   /* away:true (P4) keeps the same 400-unit battle running but looks at a quiet corner of the map (expansion.js focusPoint through the NavalUI bridge) */
   if(away)await ctx.addInitScript(()=>{let v;Object.defineProperty(window,'NavalUI',{configurable:true,get(){return v},set(x){const b=x.bind;x.bind=a=>{window.__api=a;return b.call(x,a)};v=x}})});p.on('pageerror',e=>errors.push(e.message));
-  try{await p.goto(`http://127.0.0.1:${server.address().port}/?perf=1&simWorker=${worker?1:0}${renderer?'&renderer='+renderer:''}`);await p.waitForFunction(()=>window.KingdomArt&&KingdomArt.loaded,null,{timeout:120000});
+  try{await p.goto(`http://127.0.0.1:${server.address().port}/?perf=1&simWorker=${worker?1:0}&renderer=${renderer||'canvas2d'}`);await p.waitForFunction(()=>window.KingdomArt&&KingdomArt.loaded,null,{timeout:120000});
     await p.evaluate(()=>{const P=KingdomSim.Sim.prototype,t=P.tick;window.__simMs=[];P.tick=function(...a){window.__lateSim=this;const t0=performance.now();const r=t.apply(this,a);window.__simMs.push(performance.now()-t0);return r}});
     await p.evaluate(()=>{const set=(id,v)=>{const e=document.getElementById(id);if(!e)return;if(e.tagName==='SELECT'&&![...e.options].some(o=>o.value===String(v))){const o=document.createElement('option');o.value=String(v);o.textContent=String(v);e.append(o)}e.value=String(v);e.dispatchEvent(new Event('change',{bubbles:true}))};
       set('ai-count',3);for(const t of [1,2,3])set('ai-group-'+t,t+1);set('world-map','coast_l')});
