@@ -46,20 +46,21 @@ const art={ready,loaded:false,src:assetSrc,image:decodedImage,releaseImage:img=>
 const canvasBudget=(()=>{const q=(()=>{try{return new URLSearchParams(location.search)}catch{return new URLSearchParams('')}})(),coarse=typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches,mem=typeof navigator!=='undefined'&&navigator.deviceMemory||8;
   /* P6 segment 3: the WebGL renderer (default since 6a39b5a) keeps what it drew in GPU atlas pages and replays recorded draw lists,
      so these derived canvases are only read when an entity's picture is re-recorded: a much smaller budget suffices
-     (desktop 40 MB, touch 24 MB, low-memory 16 MB). If WebGL fails at runtime the renderer restores the Canvas 2D budget (setLimit). */
+     (desktop 80 MB, touch 48 MB, low-memory 32 MB; 40 MB thrashed the atlas). If WebGL fails at runtime the renderer restores the Canvas 2D budget (setLimit). */
   const webgl=(()=>{const r=q.get('renderer');if(r==='canvas2d')return false;if(r!=='webgl'){try{if(localStorage.getItem('kingdom-renderer')==='canvas2d')return false}catch{}}return typeof WebGLRenderingContext!=='undefined'})(),
-  canvasLimit=(+q.get('canvasBudget')>0?+q.get('canvasBudget'):webgl?(mem<=4?16:coarse?24:40):mem<=4?64:coarse?96:160),
+  canvasLimit=(+q.get('canvasBudget')>0?+q.get('canvasBudget'):webgl?(mem<=4?32:coarse?48:80):mem<=4?64:coarse?96:160),
   MB=1048576;let limit=canvasLimit*MB;const canvas2dLimit=(+q.get('canvasBudget')>0?+q.get('canvasBudget'):mem<=4?64:coarse?96:160)*MB,caches=new Map();let total=0,frame=0,clock=0,trimmedAt=-1,evicted=0,evictedBytes=0,peak=0,overshoot=0;
   if(typeof requestAnimationFrame==='function'){const tick=()=>{frame++;requestAnimationFrame(tick)};requestAnimationFrame(tick)}
   const sizeOf=v=>{if(!v)return 0;if(typeof v.width==='number'&&typeof v.getContext==='function')return v.width*v.height*4;if(ArrayBuffer.isView(v))return v.byteLength;let n=0;if(typeof v==='object')for(const k in v){const x=v[k];if(x&&typeof x==='object'){if(typeof x.getContext==='function')n+=x.width*x.height*4;else if(ArrayBuffer.isView(x))n+=x.byteLength;else if(Array.isArray(x))for(const y of x)if(y&&typeof y.getContext==='function')n+=y.width*y.height*4}}return n};
   function trim(){if(total<=limit)return;if(trimmedAt===frame){overshoot=Math.max(overshoot,total-limit);return}/* one eviction pass per frame */trimmedAt=frame;const all=[];for(const c of caches.values())for(const [k,e] of c.map)if(e.f<frame-1)all.push([e.t,c,k,e]);all.sort((a,b)=>a[0]-b[0]);const target=limit*.9;
     for(const [,c,k,e] of all){if(total<=target)break;c.drop(k,e,true)}if(total>limit)overshoot=Math.max(overshoot,total-limit)}
+  function tagCanvases(v,path,d){if(!v||typeof v!=='object'||d>3)return;if(typeof v.getContext==='function'){try{v.__ck=path}catch{}return}if(ArrayBuffer.isView(v)||v instanceof Image)return;if(v instanceof Map){for(const [kk,vv] of v)tagCanvases(vv,path+'/'+kk,d+1);return}if(Array.isArray(v)){for(let i=0;i<v.length;i++)tagCanvases(v[i],path+'/'+i,d+1);return}if(Object.getPrototypeOf(v)!==Object.prototype)return;for(const key in v)tagCanvases(v[key],path+'/'+key,d+1)}
   function cache(name,{size=sizeOf,onEvict=null}={}){if(caches.has(name))return caches.get(name);const map=new Map();let bytes=0;
     const c={map,get size(){return map.size},get bytes(){return bytes},
       drop(k,e,byBudget){map.delete(k);bytes-=e.b;total-=e.b;if(byBudget){evicted++;evictedBytes+=e.b}if(onEvict)onEvict(k,e.v,!!byBudget)},
       get(k){const e=map.get(k);if(!e)return undefined;if(e.f!==frame){e.f=frame;e.t=++clock;map.delete(k);map.set(k,e)}return e.v},
       peek(k){const e=map.get(k);return e&&e.v},has(k){return map.has(k)},
-      set(k,v,b){const old=map.get(k);if(old){map.delete(k);bytes-=old.b;total-=old.b}const e={v,b:Math.max(0,b??size(v))|0,f:frame,t:++clock};map.set(k,e);bytes+=e.b;total+=e.b;peak=Math.max(peak,total);trim();return this},
+      set(k,v,b){/* P6 segment 3: tag canvases (also inside arrays/objects, 3 levels) with their cache key path so the WebGL atlas can recognise a rebuilt entry */if(typeof k==='string'||typeof k==='number')tagCanvases(v,name+'\u0001'+k,0);const old=map.get(k);if(old){map.delete(k);bytes-=old.b;total-=old.b}const e={v,b:Math.max(0,b??size(v))|0,f:frame,t:++clock};map.set(k,e);bytes+=e.b;total+=e.b;peak=Math.max(peak,total);trim();return this},
       delete(k){const e=map.get(k);if(!e)return false;map.delete(k);bytes-=e.b;total-=e.b;return true},
       clear(){for(const e of map.values())total-=e.b;map.clear();bytes=0},
       keys(){return map.keys()},*values(){for(const e of map.values())yield e.v},*entries(){for(const [k,e] of map)yield [k,e.v]},[Symbol.iterator](){return this.entries()},

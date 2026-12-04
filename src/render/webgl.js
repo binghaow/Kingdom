@@ -14,7 +14,7 @@
    Up to 8 textures are bound at once (one per sampler slot), so a whole frame is a handful of drawElements calls.
 
    Memory (AGENTS.md: iPad went blank in late game when WebKit's canvas memory cap was hit):
-     - atlas pages are allocated lazily, at most PAGE_BUDGET (desktop 6 = 96 MB, touch 4 = 64 MB, low-memory 2);
+     - atlas pages are allocated lazily, at most PAGE_BUDGET (desktop 8 = 128 MB, touch 4 = 64 MB, low-memory 2);
        a full page set evicts the least recently used page (its cells re-upload on next use);
      - standalone textures have their own byte budget (desktop 160 MB, touch 72 MB, low-memory 40 MB) and are deleted
        after 240 unused frames or when over budget;
@@ -111,6 +111,31 @@ function earClip(pts, out) {
   for (let k = 1; k + 1 < idx.length; k++) out(pts[idx[0]], pts[idx[k]], pts[idx[k + 1]]);
 }
 
+/* big outline: a triangle fan when the polygon is convex (one pass), otherwise ear clipping */
+function fanOrClip(pts, out) {
+  const n = pts.length; let sign = 0, convex = true;
+  for (let i = 0; i < n && convex; i++) { const a = pts[i], b = pts[(i + 1) % n], c = pts[(i + 2) % n], z = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]); if (Math.abs(z) < 1e-9) continue; const sg = z > 0 ? 1 : -1; if (!sign) sign = sg; else if (sg !== sign) convex = false; }
+  if (convex) { for (let i = 1; i + 1 < n; i++) out(pts[0], pts[i], pts[i + 1]); return; }
+  earClip(pts, out);
+}
+
+/* WebGL mode: Path2D objects remember the calls that built them so the sprite context can draw them on the GPU. */
+export function installRecordingPath2D(root) {
+  const P = root.Path2D; if (!P || P.__recording) return;
+  class RecordingPath2D extends P {
+    constructor(a) { super(a); this.__ops = a && a.__ops ? a.__ops.slice() : typeof a === 'string' ? null : []; }
+  }
+  for (const k of ['moveTo', 'lineTo', 'closePath', 'quadraticCurveTo', 'bezierCurveTo', 'rect', 'ellipse', 'arc', 'arcTo', 'roundRect', 'addPath']) {
+    if (typeof P.prototype[k] !== 'function') continue;
+    RecordingPath2D.prototype[k] = function (...args) {
+      if (this.__ops) { if (k === 'arcTo' || k === 'roundRect' || k === 'addPath') this.__ops = null; else this.__ops.push([k, args]); }
+      return P.prototype[k].apply(this, args);
+    };
+  }
+  RecordingPath2D.__recording = true;
+  root.Path2D = RecordingPath2D;
+}
+
 /* The GL side: atlas pages, standalone textures, the batch and the context-loss state machine. */
 export function createSpriteRenderer(root, overlay, opts = {}) {
   const doc = root.document;
@@ -126,12 +151,12 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
   const touch = !!(root.matchMedia && root.matchMedia('(pointer: coarse)').matches);
   const lowMem = (root.navigator?.deviceMemory || 8) <= 2;
   const budget = {
-    pages: opts.pages ?? (lowMem ? 2 : touch ? 4 : 6), // P6 segment 3: desktop 8 -> 6 pages (96 MB)
+    pages: opts.pages ?? (lowMem ? 2 : touch ? 4 : 8), // 6 pages thrashed in the late battle (22 evictions in 55 frames), so desktop stays at 8
     standaloneBytes: opts.standaloneBytes ?? (lowMem ? 40 : touch ? 72 : 160) * 1048576,
   };
   const status = { mode: 'webgl', version, reason: null, losses: 0, lost: false };
   const stats = { forwardedBy: {}, replays: 0, frames: 0, drawCalls: 0, quads: 0, forwarded: 0, uploads: 0, uploadBytes: 0, pageEvictions: 0, standaloneEvictions: 0, lastFrame: null };
-  let prog, vbo, ibo, loc, pages = [], standalone = new Map(), cells = new WeakMap(), dead = false;
+  let prog, vbo, ibo, loc, pages = [], standalone = new Map(), cells = new WeakMap(), ckCells = new Map(), dead = false;
   let verts = new Float32Array(MAXQ * 4 * FLOATS), nq = 0, slots = [], blendAdd = false, frame = 0, pageSize = PAGE, maxTex = 4096;
   let frameDraws = 0, frameQuads = 0, frameForwarded = 0, restoreTimer = null;
   const scratch = doc.createElement('canvas'); scratch.width = scratch.height = 1;
@@ -158,7 +183,7 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); blendAdd = false;
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     for (const p of pages) p.gen = -1; for (const e of standalone.values()) for (const t of e.tiles) t.page.gen = -1; // records that point at old textures are void
-    pages = []; standalone = new Map(); cells = new WeakMap(); slots = []; nq = 0;
+    pages = []; standalone = new Map(); cells = new WeakMap(); ckCells = new Map(); slots = []; nq = 0;
     newPage(); // page 0 also holds the white texel and the soft disc
     const p0 = pages[0];
     scratch.width = 2; scratch.height = 2; sg.fillStyle = '#fff'; sg.fillRect(0, 0, 2, 2); upload(p0, 0, 0, scratch, 2, 2);
@@ -200,8 +225,12 @@ export function createSpriteRenderer(root, overlay, opts = {}) {
   }
   /* atlas cell for img[sx,sy,sw,sh] (integer rect), re-uploaded when the source canvas changed */
   function cellFor(img, sx, sy, sw, sh, keyExtra) {
-    let m = cells.get(img); if (!m) { m = new Map(); cells.set(img, m); }
-    const key = keyExtra || (sx + ',' + sy + ',' + sw + ',' + sh), ver = versionOf(img);
+    /* P6 segment 3: a canvas that a KingdomArt.canvasCache entry owns carries its cache key (__ck). Cells of such canvases
+       are found by key, so a cache entry that was evicted and rebuilt (the WebGL-mode canvas budget is small) reuses the
+       picture already on the GPU instead of uploading it again into fresh atlas space. Numeric rect keys: no string per call. */
+    const ck = img.__ck;
+    let m = ck ? ckCells.get(ck) : cells.get(img); if (!m) { m = new Map(); if (ck) { if (ckCells.size > 20000) ckCells.clear(); ckCells.set(ck, m); } else cells.set(img, m); }
+    const key = keyExtra || (((sx * 16384 + sy) * 4096 + sw) * 4096 + sh), ver = ck ? 0 : versionOf(img);
     let c = m.get(key);
     if (c && c.page.gen === c.gen && c.ver === ver) { c.page.used = frame; return c; }
     const at = c && c.page.gen === c.gen && c.w === sw && c.h === sh ? c : place(sw, sh);
@@ -419,7 +448,7 @@ export function createSpriteContext(real, R) {
       else if (d.get || d.set) Object.defineProperty(sh, k, { get: () => real[k], set: (v) => { real[k] = v; }, enumerable: true, configurable: true });
     }
   }
-  const on = () => R.active;
+  const on = () => R.active && !redirected;
   const mul = (a, b, c, d, e, f) => { const [A, B, C, D, E, F] = m; m = [A * a + C * b, B * a + D * b, A * c + C * d, B * c + D * d, A * e + C * f + E, B * e + D * f + F]; };
   sh.save = () => { stack.push(m); real.save(); };
   sh.restore = () => { if (stack.length) m = stack.pop(); if (clipDepth > stack.length) clipDepth = -1; real.restore(); };
@@ -454,10 +483,25 @@ export function createSpriteContext(real, R) {
     else if (a3 !== undefined) real.drawImage(img, a1, a2, a3, a4);
     else real.drawImage(img, a1, a2);
   };
+  /* P6 segment 3: concentric radial gradients that fade to transparent (cloud shadows, glows) become one textured quad:
+     the gradient is painted once (64 px) into an atlas cell keyed by its colour stops */
+  const grads = new WeakMap();
+  sh.createRadialGradient = (x0, y0, r0, x1, y1, r1) => { const g = real.createRadialGradient(x0, y0, r0, x1, y1, r1), info = { x0, y0, r0, x1, y1, r1, stops: [] }; grads.set(g, info); const add = g.addColorStop.bind(g); g.addColorStop = (o, c) => { info.stops.push([o, c]); add(o, c); }; return g; };
+  const gradOwner = {};
+  const radial = (g, x, y, w, h) => {
+    const i = grads.get(g); if (!i || i.x0 !== i.x1 || i.y0 !== i.y1 || i.r0 !== 0 || !(i.r1 > 0) || !i.stops.length) return false;
+    const last = parseColor(i.stops.reduce((a, b) => (b[0] >= a[0] ? b : a))[1], colors); if (!last || last[3] > 0.004) return false;
+    if (x > i.x1 - i.r1 + 0.5 || y > i.y1 - i.r1 + 0.5 || x + w < i.x1 + i.r1 - 0.5 || y + h < i.y1 + i.r1 - 0.5) return false; // the rect must cover the whole disc
+    const key = i.stops.map((s2) => s2[0] + ':' + s2[1]).join(',');
+    const c = R.impostor(gradOwner, key, 64, 64, (gg) => { const rg = gg.createRadialGradient(32, 32, 0, 32, 32, 32); for (const [o, col] of i.stops) rg.addColorStop(o, col); gg.fillStyle = rg; gg.fillRect(0, 0, 64, 64); });
+    R.cell(c, i.x1 - i.r1, i.y1 - i.r1, i.r1 * 2, i.r1 * 2, m, real.globalAlpha);
+    return true;
+  };
   sh.fillRect = (x, y, w, h) => {
     if (on() && plain() && noFilter()) {
-      const b = blend(), c = parseColor(real.fillStyle, colors);
+      const b = blend(), fs = real.fillStyle, c = parseColor(fs, colors);
       if (b >= 0 && c) { R.solid(x, y, x + w, y + h, m, c, real.globalAlpha, false, b === 1); return; }
+      if (b === 0 && typeof fs !== 'string' && radial(fs, x, y, w, h)) return;
     }
     if (on()) R.forwarded('fillRect:' + (typeof real.fillStyle === 'string' ? (clipDepth >= 0 ? 'clip' : 'other') : 'pattern'));
     real.fillRect(x, y, w, h);
@@ -473,9 +517,10 @@ export function createSpriteContext(real, R) {
   let lines = [], cur = null, dashed = false;
   const dashStack = [];
   const origSave = sh.save, origRestore = sh.restore;
-  sh.save = () => { dashStack.push(dashed); origSave(); };
-  sh.restore = () => { if (dashStack.length) dashed = dashStack.pop(); origRestore(); };
-  sh.setLineDash = (d) => { dashed = !!(d && d.length && d.some((v) => v > 0)); real.setLineDash(d); };
+  sh.save = () => { dashStack.push([dashed, dash]); origSave(); };
+  sh.restore = () => { if (dashStack.length) [dashed, dash] = dashStack.pop(); origRestore(); };
+  let dash = null;
+  sh.setLineDash = (d) => { dashed = !!(d && d.length && d.some((v) => v > 0)); dash = dashed ? (d.length % 2 ? [...d, ...d] : [...d]) : null; real.setLineDash(d); };
   const dev = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
   const scaleOf = () => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
   const start = (p) => { cur = [p]; lines.push(cur); };
@@ -500,7 +545,24 @@ export function createSpriteContext(real, R) {
   };
   sh.ellipse = (x, y, rx, ry, rot, a0, a1, ccw) => { if (Math.abs(a1 - a0) >= FULL) { path.push([x, y, rx, ry, rot || 0, m]); cur = null; } else complex = true; if (rx > 0 && ry > 0) arcPts(x, y, rx, ry, rot || 0, a0, a1, ccw); real.ellipse(x, y, rx, ry, rot, a0, a1, ccw); };
   sh.arc = (x, y, r, a0, a1, ccw) => { if (Math.abs(a1 - a0) >= FULL) { path.push([x, y, r, r, 0, m]); cur = null; } else complex = true; if (r > 0) arcPts(x, y, r, r, 0, a0, a1, ccw); real.arc(x, y, r, a0, a1, ccw); };
+  /* P6 segment 3: a recorded Path2D (installRecordingPath2D, WebGL mode) is replayed into the shim's own path tracking
+     without touching the real context's path, then filled like a normal path (unit contact shadows: hundreds of ellipses) */
+  const PATHSTUB = { beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, quadraticCurveTo() {}, bezierCurveTo() {}, rect() {}, ellipse() {}, arc() {} };
+  const withPath2D = (p, fn) => {
+    const saved = [path, lines, cur, complex], R0 = real;
+    real = PATHSTUB;
+    try { path = []; lines = []; cur = null; complex = false; for (const [k, args] of p.__ops) sh[k](...args); } finally { real = R0; }
+    try { return fn(); } finally { [path, lines, cur, complex] = saved; }
+  };
   sh.fill = (...a) => {
+    if (a.length && a[0] && a[0].__ops && on()) {
+      const rule = a[1];
+      if (withPath2D(a[0], () => gpuFill(rule === undefined ? [] : [rule]))) return;
+    } else if (gpuFill(a)) return;
+    if (on()) R.forwarded(a.length ? 'fill:path2d' : complex ? 'fill:path' : typeof real.fillStyle !== 'string' ? 'fill:gradient' : 'fill:other');
+    real.fill(...a);
+  };
+  const gpuFill = (a) => {
     if (!a.length && on() && !complex && path.length && plain() && noFilter()) {
       const b = blend(), c = parseColor(real.fillStyle, colors);
       if (b >= 0 && c) {
@@ -511,30 +573,52 @@ export function createSpriteContext(real, R) {
           else R.solid(x - rx, y - ry, x + rx, y + ry, m, c, real.globalAlpha, true, b === 1);
         }
         m = saved;
-        return;
+        return true;
       }
     }
     // P6 segment 2: polygon paths (lines, curves, partial arcs, rects) are ear-clipped into triangles, one per subpath
     if ((!a.length || a[0] === 'nonzero' || a[0] === 'evenodd') && on() && complex && !lines.bad && plain() && noFilter()) {
       const b = blend(), c = parseColor(real.fillStyle, colors);
       let pts = 0; for (const l of lines) pts += l.length;
-      if (b >= 0 && c && pts <= 96) { const al = real.globalAlpha; for (const l of lines) if (l.length >= 3) earClip(l, (p, q, r) => R.tri(p, q, r, c, al, b === 1)); return; } // big outlines (coasts, panels) stay on the 2D layer: ear clipping is O(n^2)
+      if (b >= 0 && c && pts <= 2048) { const al = real.globalAlpha; for (const l of lines) if (l.length >= 3) (l.length > 96 ? fanOrClip : earClip)(l, (p, q, r) => R.tri(p, q, r, c, al, b === 1)); return true; } // segment 3: big outlines too (convex ones as a fan, others ear-clipped with a grid-free O(n^2) bound of 2048 points)
     }
-    if (on()) R.forwarded(a.length ? 'fill:path2d' : complex ? 'fill:path' : typeof real.fillStyle !== 'string' ? 'fill:gradient' : 'fill:other');
-    real.fill(...a);
+    return false;
+  };
+  /* dashed strokes: the dash pattern (local units, scaled to device pixels) walks along each polyline, continuing across
+     its vertices like Canvas 2D does; lineDashOffset shifts the start */
+  const dashSegment = (w, c, al, add) => {
+    const k = scaleOf(), pat = dash.map((v) => Math.max(0, v) * k), total = pat.reduce((x, y) => x + y, 0) || 1;
+    let pos = ((real.lineDashOffset * k) % total + total) % total, idx = 0;
+    while (pos >= pat[idx]) { pos -= pat[idx]; idx = (idx + 1) % pat.length; }
+    let left = pat[idx] - pos;
+    return (p, q) => {
+      const dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy); let t = 0;
+      while (t < len) {
+        const step = Math.min(left, len - t);
+        if (idx % 2 === 0 && step > 0) R.segment([p[0] + dx * t / len, p[1] + dy * t / len], [p[0] + dx * (t + step) / len, p[1] + dy * (t + step) / len], w, c, al, add);
+        t += step; left -= step;
+        if (left <= 1e-6) { idx = (idx + 1) % pat.length; left = pat[idx] || total; }
+      }
+    };
   };
   sh.stroke = (...a) => {
-    if (!a.length && on() && !lines.bad && !dashed && plain() && noFilter()) {
+    if (a.length && a[0] && a[0].__ops && on()) { if (withPath2D(a[0], () => gpuStroke())) return; }
+    else if (!a.length && gpuStroke()) return;
+    if (on()) R.forwarded(a.length ? 'stroke:path2d' : typeof real.strokeStyle !== 'string' ? 'stroke:gradient' : 'stroke:other');
+    real.stroke(...a);
+  };
+  const gpuStroke = () => {
+    if (on() && !lines.bad && plain() && noFilter()) {
       const b = blend(), c = parseColor(real.strokeStyle, colors);
       if (b >= 0 && c) {
         let w = real.lineWidth * scaleOf(), al = real.globalAlpha;
         if (w < 1) { al *= w; w = 1; }
-        for (const l of lines) { const n = l.length; for (let i = 1; i < n; i++) R.segment(l[i - 1], l[i], w, c, al, b === 1); if (l.closed && n > 2) R.segment(l[n - 1], l[0], w, c, al, b === 1); }
-        return;
+        const seg = dashed ? dashSegment(w, c, al, b === 1) : (p, q) => R.segment(p, q, w, c, al, b === 1);
+        for (const l of lines) { const n = l.length; for (let i = 1; i < n; i++) seg(l[i - 1], l[i]); if (l.closed && n > 2) seg(l[n - 1], l[0]); }
+        return true;
       }
     }
-    if (on()) R.forwarded(a.length ? 'stroke:path2d' : dashed ? 'stroke:dash' : typeof real.strokeStyle !== 'string' ? 'stroke:gradient' : 'stroke:other');
-    real.stroke(...a);
+    return false;
   };
   /* P6 segment 2: text. Each distinct (font, colour, outline, shadow, size bucket, string) is painted once on the scratch
      canvas into an atlas cell and drawn as a quad, in order with the sprites (labels are no longer forced on top). */
@@ -573,5 +657,13 @@ export function createSpriteContext(real, R) {
   Object.defineProperty(sh, 'canvas', { get: () => real.canvas });
   sh.__sprite = true;
   sh.__matrix = () => m;
+  /* P6 segment 3: paint one entity on another 2D context (the scratch canvas) through the same calls: every operation goes
+     straight to that context (pass-through); the shim's own matrix/path/dash state is restored afterwards. */
+  let redirected = false;
+  sh.__paintOn = (g, fn) => {
+    const saved = [real, m, stack.slice(), clipDepth, path, lines, cur, complex, dashed, dash, dashStack.slice()];
+    real = g; redirected = true; m = [1, 0, 0, 1, 0, 0]; stack.length = 0; clipDepth = -1;
+    try { fn(); } finally { [real, m] = saved; stack.length = 0; stack.push(...saved[2]); [, , , clipDepth, path, lines, cur, complex, dashed, dash] = saved; dashStack.length = 0; dashStack.push(...saved[10]); redirected = false; }
+  };
   return sh;
 }

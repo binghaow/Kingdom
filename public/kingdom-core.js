@@ -180,6 +180,44 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     }
     for (let k = 1; k + 1 < idx.length; k++) out(pts[idx[0]], pts[idx[k]], pts[idx[k + 1]]);
   }
+  function fanOrClip(pts, out) {
+    const n = pts.length;
+    let sign = 0, convex = true;
+    for (let i = 0; i < n && convex; i++) {
+      const a = pts[i], b = pts[(i + 1) % n], c = pts[(i + 2) % n], z = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      if (Math.abs(z) < 1e-9) continue;
+      const sg = z > 0 ? 1 : -1;
+      if (!sign) sign = sg;
+      else if (sg !== sign) convex = false;
+    }
+    if (convex) {
+      for (let i = 1; i + 1 < n; i++) out(pts[0], pts[i], pts[i + 1]);
+      return;
+    }
+    earClip(pts, out);
+  }
+  function installRecordingPath2D(root2) {
+    const P = root2.Path2D;
+    if (!P || P.__recording) return;
+    class RecordingPath2D extends P {
+      constructor(a) {
+        super(a);
+        this.__ops = a && a.__ops ? a.__ops.slice() : typeof a === "string" ? null : [];
+      }
+    }
+    for (const k of ["moveTo", "lineTo", "closePath", "quadraticCurveTo", "bezierCurveTo", "rect", "ellipse", "arc", "arcTo", "roundRect", "addPath"]) {
+      if (typeof P.prototype[k] !== "function") continue;
+      RecordingPath2D.prototype[k] = function(...args) {
+        if (this.__ops) {
+          if (k === "arcTo" || k === "roundRect" || k === "addPath") this.__ops = null;
+          else this.__ops.push([k, args]);
+        }
+        return P.prototype[k].apply(this, args);
+      };
+    }
+    RecordingPath2D.__recording = true;
+    root2.Path2D = RecordingPath2D;
+  }
   function createSpriteRenderer(root2, overlay, opts = {}) {
     const doc = root2.document;
     const glCanvas = doc.createElement("canvas");
@@ -198,13 +236,13 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     const touch = !!(root2.matchMedia && root2.matchMedia("(pointer: coarse)").matches);
     const lowMem = (root2.navigator?.deviceMemory || 8) <= 2;
     const budget = {
-      pages: opts.pages ?? (lowMem ? 2 : touch ? 4 : 6),
-      // P6 segment 3: desktop 8 -> 6 pages (96 MB)
+      pages: opts.pages ?? (lowMem ? 2 : touch ? 4 : 8),
+      // 6 pages thrashed in the late battle (22 evictions in 55 frames), so desktop stays at 8
       standaloneBytes: opts.standaloneBytes ?? (lowMem ? 40 : touch ? 72 : 160) * 1048576
     };
     const status = { mode: "webgl", version, reason: null, losses: 0, lost: false };
     const stats = { forwardedBy: {}, replays: 0, frames: 0, drawCalls: 0, quads: 0, forwarded: 0, uploads: 0, uploadBytes: 0, pageEvictions: 0, standaloneEvictions: 0, lastFrame: null };
-    let prog, vbo, ibo, loc, pages = [], standalone = /* @__PURE__ */ new Map(), cells = /* @__PURE__ */ new WeakMap(), dead = false;
+    let prog, vbo, ibo, loc, pages = [], standalone = /* @__PURE__ */ new Map(), cells = /* @__PURE__ */ new WeakMap(), ckCells = /* @__PURE__ */ new Map(), dead = false;
     let verts = new Float32Array(MAXQ * 4 * FLOATS), nq = 0, slots = [], blendAdd = false, frame = 0, pageSize = PAGE, maxTex = 4096;
     let frameDraws = 0, frameQuads = 0, frameForwarded = 0, restoreTimer = null;
     const scratch = doc.createElement("canvas");
@@ -266,6 +304,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       pages = [];
       standalone = /* @__PURE__ */ new Map();
       cells = /* @__PURE__ */ new WeakMap();
+      ckCells = /* @__PURE__ */ new Map();
       slots = [];
       nq = 0;
       newPage();
@@ -340,12 +379,16 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       return tryPage(p, W, H);
     }
     function cellFor(img, sx, sy, sw, sh, keyExtra) {
-      let m = cells.get(img);
+      const ck = img.__ck;
+      let m = ck ? ckCells.get(ck) : cells.get(img);
       if (!m) {
         m = /* @__PURE__ */ new Map();
-        cells.set(img, m);
+        if (ck) {
+          if (ckCells.size > 2e4) ckCells.clear();
+          ckCells.set(ck, m);
+        } else cells.set(img, m);
       }
-      const key = keyExtra || sx + "," + sy + "," + sw + "," + sh, ver = versionOf(img);
+      const key = keyExtra || ((sx * 16384 + sy) * 4096 + sw) * 4096 + sh, ver = ck ? 0 : versionOf(img);
       let c = m.get(key);
       if (c && c.page.gen === c.gen && c.ver === ver) {
         c.page.used = frame;
@@ -769,7 +812,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         }, enumerable: true, configurable: true });
       }
     }
-    const on = () => R.active;
+    const on = () => R.active && !redirected;
     const mul = (a, b, c, d, e, f) => {
       const [A, B, C, D, E, F] = m;
       m = [A * a + C * b, B * a + D * b, A * c + C * d, B * c + D * d, A * e + C * f + E, B * e + D * f + F];
@@ -863,13 +906,42 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       else if (a3 !== void 0) real.drawImage(img, a1, a2, a3, a4);
       else real.drawImage(img, a1, a2);
     };
+    const grads = /* @__PURE__ */ new WeakMap();
+    sh.createRadialGradient = (x0, y0, r0, x1, y1, r1) => {
+      const g = real.createRadialGradient(x0, y0, r0, x1, y1, r1), info = { x0, y0, r0, x1, y1, r1, stops: [] };
+      grads.set(g, info);
+      const add = g.addColorStop.bind(g);
+      g.addColorStop = (o, c) => {
+        info.stops.push([o, c]);
+        add(o, c);
+      };
+      return g;
+    };
+    const gradOwner = {};
+    const radial = (g, x, y, w, h) => {
+      const i = grads.get(g);
+      if (!i || i.x0 !== i.x1 || i.y0 !== i.y1 || i.r0 !== 0 || !(i.r1 > 0) || !i.stops.length) return false;
+      const last = parseColor(i.stops.reduce((a, b) => b[0] >= a[0] ? b : a)[1], colors);
+      if (!last || last[3] > 4e-3) return false;
+      if (x > i.x1 - i.r1 + 0.5 || y > i.y1 - i.r1 + 0.5 || x + w < i.x1 + i.r1 - 0.5 || y + h < i.y1 + i.r1 - 0.5) return false;
+      const key = i.stops.map((s2) => s2[0] + ":" + s2[1]).join(",");
+      const c = R.impostor(gradOwner, key, 64, 64, (gg) => {
+        const rg = gg.createRadialGradient(32, 32, 0, 32, 32, 32);
+        for (const [o, col] of i.stops) rg.addColorStop(o, col);
+        gg.fillStyle = rg;
+        gg.fillRect(0, 0, 64, 64);
+      });
+      R.cell(c, i.x1 - i.r1, i.y1 - i.r1, i.r1 * 2, i.r1 * 2, m, real.globalAlpha);
+      return true;
+    };
     sh.fillRect = (x, y, w, h) => {
       if (on() && plain() && noFilter()) {
-        const b = blend(), c = parseColor(real.fillStyle, colors);
+        const b = blend(), fs = real.fillStyle, c = parseColor(fs, colors);
         if (b >= 0 && c) {
           R.solid(x, y, x + w, y + h, m, c, real.globalAlpha, false, b === 1);
           return;
         }
+        if (b === 0 && typeof fs !== "string" && radial(fs, x, y, w, h)) return;
       }
       if (on()) R.forwarded("fillRect:" + (typeof real.fillStyle === "string" ? clipDepth >= 0 ? "clip" : "other" : "pattern"));
       real.fillRect(x, y, w, h);
@@ -882,15 +954,17 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     const dashStack = [];
     const origSave = sh.save, origRestore = sh.restore;
     sh.save = () => {
-      dashStack.push(dashed);
+      dashStack.push([dashed, dash]);
       origSave();
     };
     sh.restore = () => {
-      if (dashStack.length) dashed = dashStack.pop();
+      if (dashStack.length) [dashed, dash] = dashStack.pop();
       origRestore();
     };
+    let dash = null;
     sh.setLineDash = (d) => {
       dashed = !!(d && d.length && d.some((v) => v > 0));
+      dash = dashed ? d.length % 2 ? [...d, ...d] : [...d] : null;
       real.setLineDash(d);
     };
     const dev = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
@@ -997,7 +1071,43 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       if (r > 0) arcPts(x, y, r, r, 0, a0, a1, ccw);
       real.arc(x, y, r, a0, a1, ccw);
     };
+    const PATHSTUB = { beginPath() {
+    }, moveTo() {
+    }, lineTo() {
+    }, closePath() {
+    }, quadraticCurveTo() {
+    }, bezierCurveTo() {
+    }, rect() {
+    }, ellipse() {
+    }, arc() {
+    } };
+    const withPath2D = (p, fn) => {
+      const saved = [path, lines, cur, complex], R0 = real;
+      real = PATHSTUB;
+      try {
+        path = [];
+        lines = [];
+        cur = null;
+        complex = false;
+        for (const [k, args] of p.__ops) sh[k](...args);
+      } finally {
+        real = R0;
+      }
+      try {
+        return fn();
+      } finally {
+        [path, lines, cur, complex] = saved;
+      }
+    };
     sh.fill = (...a) => {
+      if (a.length && a[0] && a[0].__ops && on()) {
+        const rule = a[1];
+        if (withPath2D(a[0], () => gpuFill(rule === void 0 ? [] : [rule]))) return;
+      } else if (gpuFill(a)) return;
+      if (on()) R.forwarded(a.length ? "fill:path2d" : complex ? "fill:path" : typeof real.fillStyle !== "string" ? "fill:gradient" : "fill:other");
+      real.fill(...a);
+    };
+    const gpuFill = (a) => {
       if (!a.length && on() && !complex && path.length && plain() && noFilter()) {
         const b = blend(), c = parseColor(real.fillStyle, colors);
         if (b >= 0 && c) {
@@ -1012,24 +1122,53 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
             } else R.solid(x - rx, y - ry, x + rx, y + ry, m, c, real.globalAlpha, true, b === 1);
           }
           m = saved;
-          return;
+          return true;
         }
       }
       if ((!a.length || a[0] === "nonzero" || a[0] === "evenodd") && on() && complex && !lines.bad && plain() && noFilter()) {
         const b = blend(), c = parseColor(real.fillStyle, colors);
         let pts = 0;
         for (const l of lines) pts += l.length;
-        if (b >= 0 && c && pts <= 96) {
+        if (b >= 0 && c && pts <= 2048) {
           const al = real.globalAlpha;
-          for (const l of lines) if (l.length >= 3) earClip(l, (p, q, r) => R.tri(p, q, r, c, al, b === 1));
-          return;
+          for (const l of lines) if (l.length >= 3) (l.length > 96 ? fanOrClip : earClip)(l, (p, q, r) => R.tri(p, q, r, c, al, b === 1));
+          return true;
         }
       }
-      if (on()) R.forwarded(a.length ? "fill:path2d" : complex ? "fill:path" : typeof real.fillStyle !== "string" ? "fill:gradient" : "fill:other");
-      real.fill(...a);
+      return false;
+    };
+    const dashSegment = (w, c, al, add) => {
+      const k = scaleOf(), pat = dash.map((v) => Math.max(0, v) * k), total = pat.reduce((x, y) => x + y, 0) || 1;
+      let pos = (real.lineDashOffset * k % total + total) % total, idx = 0;
+      while (pos >= pat[idx]) {
+        pos -= pat[idx];
+        idx = (idx + 1) % pat.length;
+      }
+      let left = pat[idx] - pos;
+      return (p, q) => {
+        const dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy);
+        let t = 0;
+        while (t < len) {
+          const step = Math.min(left, len - t);
+          if (idx % 2 === 0 && step > 0) R.segment([p[0] + dx * t / len, p[1] + dy * t / len], [p[0] + dx * (t + step) / len, p[1] + dy * (t + step) / len], w, c, al, add);
+          t += step;
+          left -= step;
+          if (left <= 1e-6) {
+            idx = (idx + 1) % pat.length;
+            left = pat[idx] || total;
+          }
+        }
+      };
     };
     sh.stroke = (...a) => {
-      if (!a.length && on() && !lines.bad && !dashed && plain() && noFilter()) {
+      if (a.length && a[0] && a[0].__ops && on()) {
+        if (withPath2D(a[0], () => gpuStroke())) return;
+      } else if (!a.length && gpuStroke()) return;
+      if (on()) R.forwarded(a.length ? "stroke:path2d" : typeof real.strokeStyle !== "string" ? "stroke:gradient" : "stroke:other");
+      real.stroke(...a);
+    };
+    const gpuStroke = () => {
+      if (on() && !lines.bad && plain() && noFilter()) {
         const b = blend(), c = parseColor(real.strokeStyle, colors);
         if (b >= 0 && c) {
           let w = real.lineWidth * scaleOf(), al = real.globalAlpha;
@@ -1037,16 +1176,16 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
             al *= w;
             w = 1;
           }
+          const seg = dashed ? dashSegment(w, c, al, b === 1) : (p, q) => R.segment(p, q, w, c, al, b === 1);
           for (const l of lines) {
             const n = l.length;
-            for (let i = 1; i < n; i++) R.segment(l[i - 1], l[i], w, c, al, b === 1);
-            if (l.closed && n > 2) R.segment(l[n - 1], l[0], w, c, al, b === 1);
+            for (let i = 1; i < n; i++) seg(l[i - 1], l[i]);
+            if (l.closed && n > 2) seg(l[n - 1], l[0]);
           }
-          return;
+          return true;
         }
       }
-      if (on()) R.forwarded(a.length ? "stroke:path2d" : dashed ? "stroke:dash" : typeof real.strokeStyle !== "string" ? "stroke:gradient" : "stroke:other");
-      real.stroke(...a);
+      return false;
     };
     const textCells = { owner: {} }, metrics = /* @__PURE__ */ new Map();
     let textKeys = 0;
@@ -1127,6 +1266,26 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     Object.defineProperty(sh, "canvas", { get: () => real.canvas });
     sh.__sprite = true;
     sh.__matrix = () => m;
+    let redirected = false;
+    sh.__paintOn = (g, fn) => {
+      const saved = [real, m, stack.slice(), clipDepth, path, lines, cur, complex, dashed, dash, dashStack.slice()];
+      real = g;
+      redirected = true;
+      m = [1, 0, 0, 1, 0, 0];
+      stack.length = 0;
+      clipDepth = -1;
+      try {
+        fn();
+      } finally {
+        [real, m] = saved;
+        stack.length = 0;
+        stack.push(...saved[2]);
+        [, , , clipDepth, path, lines, cur, complex, dashed, dash] = saved;
+        dashStack.length = 0;
+        dashStack.push(...saved[10]);
+        redirected = false;
+      }
+    };
     return sh;
   }
 
@@ -1174,6 +1333,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
             } catch {
             }
           } });
+          installRecordingPath2D(root2);
           return ctx = createSpriteContext(real, R);
         } catch (e) {
           try {
@@ -1237,10 +1397,20 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
          key, the quads the art chain emits are recorded as data; while the key is unchanged and the record is younger than
          maxAgeMs, the record is replayed (moved with the camera and the entity's interpolated position) and the ~25-layer
          art chain is not run at all. Records containing anything the GPU path cannot draw are not kept. */
-      cached(id, key, x, y, maxAgeMs, draw) {
+      /* bounds(): world rectangle {x, y, w, h} that contains everything draw() paints. When given and the recording turns
+         out to contain operations the GPU path cannot draw (clip + pattern ore textures, Path2D ...), the entity is painted
+         once on the scratch canvas through the same art code and kept as one atlas picture (P6 segment 3), so those
+         operations stop reaching the 2D overlay; such pictures live 8x longer (static rocks, buildings). */
+      cached(id, key, x, y, maxAgeMs, draw, bounds) {
         if (!R || !R.active || R.recording || !ctx.__matrix) return draw();
         const C = ctx.__matrix(), now = root2.performance.now(), al = real.globalAlpha, r = recs.get(id);
-        if (r && r.key === key && r.alpha === al && now - r.at < maxAgeMs) {
+        if (r && r.raster && r.key === key && now - r.at < maxAgeMs * 8 && r.cell.page.gen === r.cell.gen) {
+          R.cell(r.cell, x + r.bx, y + r.by, r.w, r.h, C, al);
+          cache.hits++;
+          cache.rasterHits++;
+          return;
+        }
+        if (r && !r.raster && r.key === key && r.alpha === al && now - r.at < maxAgeMs) {
           const [a, b, c, d, e, f] = r.inv, tx2 = x - r.x, ty = y - r.y, i4 = e + tx2, i5 = f + ty;
           const M = [C[0] * a + C[2] * b, C[1] * a + C[3] * b, C[0] * c + C[2] * d, C[1] * c + C[3] * d, C[0] * i4 + C[2] * i5 + C[4], C[1] * i4 + C[3] * i5 + C[5]];
           if (R.replay(r.list, M)) {
@@ -1254,7 +1424,18 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         } finally {
           const o = R.endRecord(), det = C[0] * C[3] - C[1] * C[2];
           if (!o.impure && o.list.length && Math.abs(det) > 1e-9) recs.set(id, { key, alpha: al, at: now, x, y, list: o.list, inv: [C[3] / det, -C[1] / det, -C[2] / det, C[0] / det, (C[2] * C[5] - C[3] * C[4]) / det, (C[1] * C[4] - C[0] * C[5]) / det] });
-          else {
+          else if (o.impure && bounds && Math.abs(det) > 1e-9) {
+            cache.impure++;
+            const b = bounds(), sb = Math.max(0.5, Math.min(3, Math.round(Math.sqrt(Math.abs(det)) * 4) / 4)), W = Math.ceil(b.w * sb), H = Math.ceil(b.h * sb);
+            if (W > 0 && H > 0 && W <= 1024 && H <= 1024) {
+              const cell = R.impostor(rasterOwner, id + "|" + key + "|" + sb, W, H, (g) => {
+                g.setTransform(sb, 0, 0, sb, -b.x * sb, -b.y * sb);
+                ctx.__paintOn(g, draw);
+              });
+              recs.set(id, { key, at: now, raster: true, cell, bx: b.x - x, by: b.y - y, w: b.w, h: b.h });
+              cache.rasters++;
+            } else recs.delete(id);
+          } else {
             recs.delete(id);
             if (o.impure) cache.impure++;
           }
@@ -1275,7 +1456,7 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
         return R ? { ...R.stats, status: { ...R.status }, memory: R.memory() } : { status: { mode: "canvas2d", reason } };
       }
     };
-    const owners = /* @__PURE__ */ new Map(), recs = /* @__PURE__ */ new Map(), cache = { hits: 0, misses: 0, impure: 0, sinceSweep: 0 };
+    const owners = /* @__PURE__ */ new Map(), recs = /* @__PURE__ */ new Map(), cache = { hits: 0, misses: 0, impure: 0, rasters: 0, rasterHits: 0, sinceSweep: 0 }, rasterOwner = {};
     let artStamp = -1, artAt = 0, artSeq = 0;
     function artEpoch(A) {
       const n = (A.attackStatus?.()?.loaded?.length | 0) + (A.loaded ? 1 : 0);
