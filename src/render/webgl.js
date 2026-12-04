@@ -487,6 +487,17 @@ export function createSpriteContext(real, R) {
      the gradient is painted once (64 px) into an atlas cell keyed by its colour stops */
   const grads = new WeakMap();
   sh.createRadialGradient = (x0, y0, r0, x1, y1, r1) => { const g = real.createRadialGradient(x0, y0, r0, x1, y1, r1), info = { x0, y0, r0, x1, y1, r1, stops: [] }; grads.set(g, info); const add = g.addColorStop.bind(g); g.addColorStop = (o, c) => { info.stops.push([o, c]); add(o, c); }; return g; };
+  sh.createLinearGradient = (x0, y0, x1, y1) => { const g = real.createLinearGradient(x0, y0, x1, y1), info = { lin: true, x0, y0, x1, y1, stops: [] }; grads.set(g, info); const add = g.addColorStop.bind(g); g.addColorStop = (o, c) => { info.stops.push([o, c]); add(o, c); }; return g; };
+  /* a stroke along a two-stop linear gradient (musket trails): 6 sub-segments with interpolated colours */
+  const gradientStroke = (g, w, al, add) => {
+    const i = grads.get(g); if (!i || !i.lin || i.stops.length !== 2) return false;
+    const [s0, s1] = i.stops[0][0] <= i.stops[1][0] ? i.stops : [i.stops[1], i.stops[0]], c0 = parseColor(s0[1], colors), c1 = parseColor(s1[1], colors);
+    if (!c0 || !c1) return false;
+    const g0 = dev(i.x0, i.y0), g1 = dev(i.x1, i.y1), gx = g1[0] - g0[0], gy = g1[1] - g0[1], gl2 = gx * gx + gy * gy || 1;
+    const colAt = (p) => { let t = ((p[0] - g0[0]) * gx + (p[1] - g0[1]) * gy) / gl2; t = t <= s0[0] ? 0 : t >= s1[0] ? 1 : (t - s0[0]) / ((s1[0] - s0[0]) || 1); return [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t, c0[3] + (c1[3] - c0[3]) * t]; };
+    for (const l of lines) for (let k = 1; k < l.length; k++) { const p = l[k - 1], q = l[k]; for (let j = 0; j < 6; j++) { const a = [p[0] + (q[0] - p[0]) * j / 6, p[1] + (q[1] - p[1]) * j / 6], b = [p[0] + (q[0] - p[0]) * (j + 1) / 6, p[1] + (q[1] - p[1]) * (j + 1) / 6], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; R.segment(a, b, w, colAt(mid), al, add); } }
+    return true;
+  };
   const gradOwner = {};
   const radial = (g, x, y, w, h) => {
     const i = grads.get(g); if (!i || i.x0 !== i.x1 || i.y0 !== i.y1 || i.r0 !== 0 || !(i.r1 > 0) || !i.stops.length) return false;
@@ -525,7 +536,7 @@ export function createSpriteContext(real, R) {
   const scaleOf = () => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
   const start = (p) => { cur = [p]; lines.push(cur); };
   sh.beginPath = () => { path = []; lines = []; cur = null; complex = false; real.beginPath(); };
-  sh.moveTo = (x, y) => { start(dev(x, y)); complex = true; real.moveTo(x, y); };
+  sh.moveTo = (x, y) => { start(dev(x, y)); real.moveTo(x, y); }; // a bare moveTo draws nothing: only what follows it can make the path complex
   sh.lineTo = (x, y) => { const p = dev(x, y); if (cur) cur.push(p); else start(p); complex = true; real.lineTo(x, y); };
   sh.closePath = () => { if (cur && cur.length > 1) { cur.closed = true; start(cur[0]); } real.closePath(); };
   const curve = (pts, n) => { if (!cur) { start(pts[0]); } const p0 = cur[cur.length - 1]; for (let i = 1; i <= n; i++) { const t = i / n, u = 1 - t; if (pts.length === 2) { const [c, e] = pts; cur.push([u * u * p0[0] + 2 * u * t * c[0] + t * t * e[0], u * u * p0[1] + 2 * u * t * c[1] + t * t * e[1]]); } else { const [c1, c2, e] = pts; cur.push([u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * e[0], u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * e[1]]); } } };
@@ -609,7 +620,8 @@ export function createSpriteContext(real, R) {
   };
   const gpuStroke = () => {
     if (on() && !lines.bad && plain() && noFilter()) {
-      const b = blend(), c = parseColor(real.strokeStyle, colors);
+      const b = blend(), ss = real.strokeStyle, c = parseColor(ss, colors);
+      if (b >= 0 && !c && typeof ss !== 'string' && !dashed) { let w = real.lineWidth * scaleOf(), al = real.globalAlpha; if (w < 1) { al *= w; w = 1; } if (gradientStroke(ss, w, al, b === 1)) return true; }
       if (b >= 0 && c) {
         let w = real.lineWidth * scaleOf(), al = real.globalAlpha;
         if (w < 1) { al *= w; w = 1; }

@@ -917,6 +917,36 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
       };
       return g;
     };
+    sh.createLinearGradient = (x0, y0, x1, y1) => {
+      const g = real.createLinearGradient(x0, y0, x1, y1), info = { lin: true, x0, y0, x1, y1, stops: [] };
+      grads.set(g, info);
+      const add = g.addColorStop.bind(g);
+      g.addColorStop = (o, c) => {
+        info.stops.push([o, c]);
+        add(o, c);
+      };
+      return g;
+    };
+    const gradientStroke = (g, w, al, add) => {
+      const i = grads.get(g);
+      if (!i || !i.lin || i.stops.length !== 2) return false;
+      const [s0, s1] = i.stops[0][0] <= i.stops[1][0] ? i.stops : [i.stops[1], i.stops[0]], c0 = parseColor(s0[1], colors), c1 = parseColor(s1[1], colors);
+      if (!c0 || !c1) return false;
+      const g0 = dev(i.x0, i.y0), g1 = dev(i.x1, i.y1), gx = g1[0] - g0[0], gy = g1[1] - g0[1], gl2 = gx * gx + gy * gy || 1;
+      const colAt = (p) => {
+        let t = ((p[0] - g0[0]) * gx + (p[1] - g0[1]) * gy) / gl2;
+        t = t <= s0[0] ? 0 : t >= s1[0] ? 1 : (t - s0[0]) / (s1[0] - s0[0] || 1);
+        return [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t, c0[3] + (c1[3] - c0[3]) * t];
+      };
+      for (const l of lines) for (let k = 1; k < l.length; k++) {
+        const p = l[k - 1], q = l[k];
+        for (let j = 0; j < 6; j++) {
+          const a = [p[0] + (q[0] - p[0]) * j / 6, p[1] + (q[1] - p[1]) * j / 6], b = [p[0] + (q[0] - p[0]) * (j + 1) / 6, p[1] + (q[1] - p[1]) * (j + 1) / 6], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+          R.segment(a, b, w, colAt(mid), al, add);
+        }
+      }
+      return true;
+    };
     const gradOwner = {};
     const radial = (g, x, y, w, h) => {
       const i = grads.get(g);
@@ -982,7 +1012,6 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     };
     sh.moveTo = (x, y) => {
       start(dev(x, y));
-      complex = true;
       real.moveTo(x, y);
     };
     sh.lineTo = (x, y) => {
@@ -1169,7 +1198,15 @@ if(v_fx.x!=1.0)c.rgb=min(c.rgb*v_fx.x,vec3(c.a));gl_FragColor=c*v_col;}`;
     };
     const gpuStroke = () => {
       if (on() && !lines.bad && plain() && noFilter()) {
-        const b = blend(), c = parseColor(real.strokeStyle, colors);
+        const b = blend(), ss = real.strokeStyle, c = parseColor(ss, colors);
+        if (b >= 0 && !c && typeof ss !== "string" && !dashed) {
+          let w = real.lineWidth * scaleOf(), al = real.globalAlpha;
+          if (w < 1) {
+            al *= w;
+            w = 1;
+          }
+          if (gradientStroke(ss, w, al, b === 1)) return true;
+        }
         if (b >= 0 && c) {
           let w = real.lineWidth * scaleOf(), al = real.globalAlpha;
           if (w < 1) {
