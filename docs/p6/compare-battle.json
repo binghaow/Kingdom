@@ -3,9 +3,9 @@
  "zoom": 1.1,
  "diff": {
   "pixels": 490000,
-  "over48": 9639,
-  "over48Pct": 1.97,
-  "meanAbs": 3.77
+  "over48": 13820,
+  "over48Pct": 2.82,
+  "meanAbs": 8.25
  },
  "samePositions": true,
  "canvas2d": {
@@ -18,14 +18,14 @@
    "z": 1.1
   },
   "units": 225,
-  "time": 3.5499999999999954
+  "time": 3.4999999999999956
  },
  "webgl": {
   "mode": "webgl",
   "reason": null,
   "stats": {
-   "drawCalls": 11,
-   "quads": 5754,
+   "drawCalls": 13,
+   "quads": 5764,
    "forwarded": 0,
    "pages": 4,
    "standalone": 1
@@ -36,7 +36,7 @@
    "z": 1.1
   },
   "units": 225,
-  "time": 3.5499999999999954
+  "time": 3.4999999999999956
  },
  "positions": 20,
  "errors": []
